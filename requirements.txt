@@ -1,0 +1,4 @@
+# WildCode 桌面整理 —— 第三方依赖
+# 安装：py -3.12 -m pip install -r requirements.txt
+# 说明：Win32 相关（桌面图标列表、图标提取、窗口置底、开机自启）全部走 ctypes，不需要 pywin32。
+PySide6>=6.6

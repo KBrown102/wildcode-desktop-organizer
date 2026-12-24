@@ -1,0 +1,8 @@
+build/
+dist/
+__pycache__/
+*.py[cod]
+.venv/
+*.log
+# 自检报告
+_update_selftest_report.txt

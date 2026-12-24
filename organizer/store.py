@@ -1,0 +1,268 @@
+# -*- coding: utf-8 -*-
+"""配置读写：分区、归类（assignments）、当前皮肤。
+
+数据只落在本机用户目录，不写安装目录、不联网：
+    %APPDATA%\\WildCodeDesktopOrganizer\\config.json
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import time
+import uuid
+
+from . import theme as theme_mod
+
+APP_NAME = "WildCode 桌面整理"
+CONFIG_DIR_NAME = "WildCodeDesktopOrganizer"
+
+# 默认的 8 个分区：前 6 个按类型自动归类，系统放「此电脑 / 回收站」等，最后是兜底的其他
+CATEGORY_ZONES = [
+    ("sys:program", "程序", "program"),
+    ("sys:folder", "文件夹", "folder"),
+    ("sys:doc", "文档", "doc"),
+    ("sys:image", "图片", "image"),
+    ("sys:media", "影音", "media"),
+    ("sys:archive", "压缩包", "archive"),
+    ("sys:system", "系统", "system"),
+    ("sys:other", "其他", "other"),
+]
+CATEGORY_TO_ZONE = {kind: zid for zid, _name, kind in CATEGORY_ZONES}
+
+ZONE_W = 372
+HEADER_H = 44
+CELL_W = 88
+CELL_H = 98
+GRID_PAD = 10
+
+
+def config_dir():
+    base = os.environ.get("APPDATA") or os.path.expanduser("~")
+    path = os.path.join(base, CONFIG_DIR_NAME)
+    os.makedirs(path, exist_ok=True)
+    return path
+
+
+def default_config_path():
+    return os.path.join(config_dir(), "config.json")
+
+
+def make_zone(zid, name, x=24, y=24, w=ZONE_W, h=280):
+    return {
+        "id": zid,
+        "name": name,
+        "x": int(x), "y": int(y), "w": int(w), "h": int(h),
+        "color": None,        # None = 跟随皮肤
+        "opacity": None,      # 0-100，None = 跟随皮肤
+        "font": None,         # 像素字号，None = 默认 12
+        "radius": None,       # None = 跟随皮肤
+        "collapsed": False,
+        "locked": False,
+        "view": "grid",       # grid | list
+        "sort": "name",       # name | type | mtime | size
+        "desc": False,
+    }
+
+
+def recommended_height(count, w=ZONE_W, extra_top=0):
+    """按图标数量算一个刚好放下内容的面板高度（不含滚动）。"""
+    if count <= 0:
+        return HEADER_H + 76
+    cols = max(1, (w - GRID_PAD * 2) // CELL_W)
+    rows = max(1, (count + cols - 1) // cols)
+    # 标题栏 44 + 图标区下边距 6 + 上下留白 20 + 每行 98，刚好不出滚动条
+    return HEADER_H + 6 + GRID_PAD * 2 + rows * CELL_H
+
+
+class Store:
+    def __init__(self, path=None):
+        self.path = path or default_config_path()
+        self.data = self._load()
+        self._normalize()
+
+    # ---------- 读写 ----------
+    def _load(self):
+        try:
+            with open(self.path, "r", encoding="utf-8") as handle:
+                data = json.load(handle)
+            if isinstance(data, dict):
+                return data
+        except (OSError, ValueError):
+            pass
+        return {}
+
+    def _normalize(self):
+        data = self.data
+        data.setdefault("version", 1)
+        data.setdefault("active", True)
+        data.setdefault("theme", theme_mod.DEFAULT_THEME)
+        data.setdefault("show_system", True)
+        data.setdefault("zones", [])
+        data.setdefault("assignments", {})
+        data.setdefault("created_at", int(time.time()))
+        data.setdefault("update", {"auto": True, "interval_hours": 24, "last_check": 0, "skipped": ""})
+
+    def save(self):
+        self._normalize()
+        tmp = self.path + ".tmp"
+        try:
+            os.makedirs(os.path.dirname(self.path), exist_ok=True)
+            with open(tmp, "w", encoding="utf-8") as handle:
+                json.dump(self.data, handle, ensure_ascii=False, indent=1)
+            os.replace(tmp, self.path)
+        except OSError:
+            pass
+
+    # ---------- 简单属性 ----------
+    @property
+    def zones(self):
+        return self.data["zones"]
+
+    @property
+    def assignments(self):
+        return self.data["assignments"]
+
+    @property
+    def first_run(self):
+        return not self.data["zones"]
+
+    @property
+    def active(self):
+        return bool(self.data.get("active", True))
+
+    @active.setter
+    def active(self, value):
+        self.data["active"] = bool(value)
+
+    @property
+    def show_system(self):
+        return bool(self.data.get("show_system", True))
+
+    @show_system.setter
+    def show_system(self, value):
+        self.data["show_system"] = bool(value)
+
+    @property
+    def theme_id(self):
+        return self.data.get("theme", theme_mod.DEFAULT_THEME)
+
+    @theme_id.setter
+    def theme_id(self, value):
+        self.data["theme"] = value
+
+    def theme(self):
+        return theme_mod.get_theme(self.theme_id)
+
+    # ---------- 分区 ----------
+    def zone(self, zid):
+        for zone in self.zones:
+            if zone["id"] == zid:
+                return zone
+        return None
+
+    def zone_for(self, key, category):
+        """某个桌面项现在归哪个分区：显式指派优先，其次按类型，最后其他分区。"""
+        zid = self.assignments.get(key)
+        if zid and self.zone(zid) is not None:
+            return zid
+        auto = CATEGORY_TO_ZONE.get(category)
+        if auto and self.zone(auto) is not None:
+            return auto
+        other = self.zone("sys:other")
+        if other is not None:
+            return other["id"]
+        return self.zones[0]["id"] if self.zones else None
+
+    def assign(self, key, zid, category=None):
+        """把桌面项放进指定分区；放回它本来按类型归类的分区时不记显式指派。"""
+        if not key or self.zone(zid) is None:
+            return False
+        auto = CATEGORY_TO_ZONE.get(category) if category else None
+        if auto == zid:
+            self.assignments.pop(key, None)
+        else:
+            self.assignments[key] = zid
+        return True
+
+    def reset_assign(self, key):
+        self.assignments.pop(key, None)
+
+    def prune_assignments(self, valid_keys):
+        """删掉已经不存在的桌面项对应的指派。"""
+        removed = 0
+        for key in list(self.assignments.keys()):
+            if key not in valid_keys:
+                del self.assignments[key]
+                removed += 1
+        return removed
+
+    def new_zone(self, name, x=None, y=None, w=ZONE_W, h=None):
+        zid = "c:" + uuid.uuid4().hex[:8]
+        if x is None or y is None:
+            x, y = self._free_spot(w, h or 250)
+        zone = make_zone(zid, name, x, y, w, h or 250)
+        self.zones.append(zone)
+        return zone
+
+    def _free_spot(self, w, h):
+        """在已有分区右下角之外找一块不重叠的空位（找不到就错开叠放）。"""
+        max_x = 24
+        max_y = 24
+        for zone in self.zones:
+            max_x = max(max_x, zone["x"] + zone["w"])
+            max_y = max(max_y, zone["y"] + zone["h"])
+        cand_y = 24
+        cand_x = max_x + 14
+        # 超出常见屏幕宽度就往下一行放
+        if cand_x + w > 1860:
+            cand_x = 24
+            cand_y = max_y + 14
+        return cand_x, cand_y
+
+    def delete_zone(self, zid):
+        zone = self.zone(zid)
+        if zone is None or len(self.zones) <= 1:
+            return False
+        self.zones.remove(zone)
+        for key, target in list(self.assignments.items()):
+            if target == zid:
+                del self.assignments[key]
+        return True
+
+    # ---------- 布局 ----------
+    def ensure_defaults(self, work, heights=None):
+        """首次运行：建好 8 个默认分区并平铺。已有配置时只补缺失的兜底分区。"""
+        if not self.zones:
+            for zid, name, _kind in CATEGORY_ZONES:
+                self.zones.append(make_zone(zid, name, 24, 24, ZONE_W, 200))
+            self.layout_zones(work, heights or {})
+            return True
+        if self.zone("sys:other") is None:
+            # 至少留一个兜底分区，避免所有分区被删光之后新出现的桌面项无处安放
+            zone = make_zone("sys:other", "其他", 24, 24, ZONE_W, 200)
+            self.zones.append(zone)
+        return False
+
+    def layout_zones(self, work, heights=None):
+        """按列流式排列：先竖着填满一列，再换下一列。heights: {zid: px}。"""
+        margin = 16
+        gap = 14
+        w = ZONE_W
+        left = work.x() + margin
+        top = work.y() + margin
+        col_h = work.height() - margin * 2
+        cols = max(1, (work.width() - margin * 2 + gap) // (w + gap))
+        x = left
+        y = top
+        for zone in self.zones:
+            h = (heights or {}).get(zone["id"], zone.get("h", 300))
+            h = int(max(HEADER_H, min(h, col_h)))
+            if y + h > top + col_h and y > top:
+                x += w + gap
+                y = top
+                if x + w > left + cols * (w + gap) - gap:
+                    x = left
+                    # 一屏排不下就允许叠在左上角，用户可以自己拖开
+            zone["x"], zone["y"], zone["w"], zone["h"] = int(x), int(y), int(w), int(h)
+            y += h + gap

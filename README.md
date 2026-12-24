@@ -1,0 +1,210 @@
+# WildCode 桌面整理
+
+Windows 桌面图标分区整理工具：把系统桌面图标藏起来，改在桌面层用半透明分区面板显示，按类型自动归类，可拖动、可搜索、可折叠。
+
+对着 Upupoo 桌面整理的 VIP 收费页做的免费替代。纯本地 Python（PySide6）+ Win32 原生调用，不联网、不登录、无广告、没有会员。当前版本 **v1.0.0.0**。
+
+## 对照 Upupoo VIP 收费点
+
+| Upupoo 会员权益 | 这里 |
+| --- | --- |
+| 专属 VIP 皮肤 | 9 套皮肤全部免费：曜石、雾白、暖橙、樱粉、抹茶、海盐、暮紫、线框、纸感；每个分区还可单独调底色、透明度、字号、圆角 |
+| 永久关闭广告 | 没有广告位，也不联网拉皮肤或推荐 |
+| 更多自定义文件夹 | 分区数量不限：新建、改名、拖动、缩放、折叠、锁定、删除都可以 |
+| ¥9.9/月 ～ ¥59 永久 | 免费，无账号，无内购 |
+
+## 功能
+
+- **隐藏系统桌面图标**：只把桌面图标列表视图（SysListView32 `FolderView`）隐藏，不改图标位置、不动桌面文件；关掉整理或退出程序立刻恢复原样。
+- **桌面层分区面板**：贴在桌面宿主窗口正上方，低于所有普通窗口，不占任务栏，不进 Alt-Tab。
+- **默认 8 个分区**：程序 / 文件夹 / 文档 / 图片 / 影音 / 压缩包 / 系统（此电脑、回收站、控制面板、网络）/ 其他。
+- **自动归类 + 自动发现**：约 1.5 秒巡检一次，桌面新增文件自动出现并进对应分区，删除后自动消失。
+- **手动指派**：把图标拖到别的分区即手动指定；右键「移到分区」同理；放回自动分类的分区即取消手动。
+- **分区操作**：拖标题栏移动、拖右下角改大小、标题栏按钮（搜索 / 锁定 / 折叠 / 菜单）、双击标题改名。
+- **排序**：名称 / 类型 / 修改时间 / 大小，可倒序。**视图**：大图标 / 列表。
+- **外观**：分区标题栏菜单 →「外观…」，底色、透明度、字号、圆角实时预览，取消回滚。
+- **一键整理**：清掉手动指派，按类型归好，并按每个分区的图标数量重新平铺。
+- **右键菜单**：分区标题、图标、桌面空白处各有菜单。
+- **托盘**（蓝色四格图标）：单击开关整理；右键菜单含 开关整理、新建分区、一键整理桌面、皮肤（全部免费）、检查更新、自动检查更新、开机自动启动、退出。
+- **自动更新**：启动后自动查 GitHub Release（默认开了自动检查，每天最多一次），发现新版本弹窗看更新说明，点「立即更新」下载并校验 sha256，装完自动重启；也可以「跳过此版本」。托盘「检查更新」随时手动查。
+- **多显示器**：目前只铺主屏。**开机自启**：托盘菜单里可开关，默认关。
+
+## 版本号与自动更新
+
+版本号只写一处：`organizer/appinfo.py` 的 `__version__`（四段，如 `1.0.0.0`）。托盘提示、更新比较、安装包文件名都从这里取；exe 文件版本由 `tools/version_info.txt` 决定。改版本别手改两处：
+
+```bat
+py -3.12 tools\bump_version.py 1.0.1      :: 自动补成 1.0.1.0，同步 appinfo.py + version_info.txt
+```
+
+更新源内置在 `organizer/appinfo.py`：
+
+```python
+DEFAULT_UPDATE_REPO = "KBrown102/wildcode-desktop-organizer"
+UPDATE_URL = "https://github.com/%s/releases"
+```
+
+客户端读的是 `https://api.github.com/repos/KBrown102/wildcode-desktop-organizer/releases/latest`（公开仓库，不带 token），不需要用户在界面里填。配置 `%APPDATA%\WildCodeDesktopOrganizer\config.json` 的 `update` 段还能改行为：
+
+| 键 | 作用 |
+| --- | --- |
+| `repo` | 覆盖内置更新源；平时留空 |
+| `auto` | 是否自动检查（托盘菜单「自动检查更新」同步改这里），默认开 |
+| `interval_hours` | 自动检查间隔，1~720，默认 24 |
+| `last_check` | 上次检查时间戳 |
+| `skipped` | 「跳过此版本」记下的版本号，自动检查不再提示，手动检查仍会显示 |
+
+检查时机：启动 5 秒后查一次；之后每 30 分钟醒一次，距上次检查不满 `interval_hours` 就不查。开发自检环境（设了 `WC_ORGANIZER_*` 环境变量）不自动查。
+
+升级包怎么挑、怎么装：
+
+| 当前形态 | 挑哪个资产 | 装法 |
+| --- | --- | --- |
+| 安装版（exe 同级有 `unins000.exe`） | 含 `Setup` 的 `.exe` | 先恢复桌面图标退出程序 → 静默运行安装包（`/SILENT /NORESTART /CLOSEAPPLICATIONS`）→ 安装包按 `[Run]` 段重新拉起新版 |
+| 便携版（单文件 exe，无 `unins000.exe`） | 文件名含 `portable` 的 `.exe` | 先恢复桌面图标退出程序 → 写一个自替换 bat（等进程退出 → 旧 exe 改名 `.old` → 新 exe 放到位 → 启动新版 → 清理） |
+| 源码运行（`py -3.12 main.py`） | 含 `Setup` 的 `.exe` | 只下载并打开发布页，不自动覆盖 |
+
+下载：`urllib` 流式写 `.part` 到 `%APPDATA%\WildCodeDesktopOrganizer\cache\updates\`，支持 Range 断点续传；下完核对文件大小与 release 资产里的 sha256 摘要，两项都对才改成正式文件名，否则删掉重下。下载过程有进度对话框，可取消。
+
+自测（本地假 GitHub API + 假安装包，不联网）：
+
+```bat
+py -3.12 tools\selftest_update.py        :: 64 项：版本比较 / 挑资产 / check 各分支 / 下载续传 / 校验 / 跳过 / 便携自替换 / 对话框 / 控制器分支
+```
+
+## 运行（源码）
+
+要求 Windows 10 / 11，Python 3.12，PySide6 6.x：
+
+```bat
+py -3.12 -m pip install -r requirements.txt
+run.bat
+```
+
+也可以直接 `py -3.12 main.py`。`run.bat` 会挑一个带 PySide6 的解释器用 `pyw` 无窗口启动；缺依赖时会提示安装命令。
+
+首次启动会按当前桌面项目建好 8 个分区、自动整理并隐藏系统桌面图标。之后开关状态、分区位置、皮肤都记在配置里。
+
+## 打包与发版
+
+三种产物，全部由脚本生成，不手敲 PyInstaller：
+
+| 模式 | 产物 | 用途 |
+| --- | --- | --- |
+| 便携版（PyInstaller `--onefile`） | `dist\WildCode-DesktopOrganizer-<版本>-portable.exe` | 单文件双击即用；也是便携版自动更新要下载的文件 |
+| 目录版（PyInstaller `--onedir`） | `dist\WildCodeDesktopOrganizer\WildCodeDesktopOrganizer.exe` | 安装包的原料；启动快，没有 `%TEMP%\_MEIxxxx` 解压目录 |
+| 安装包（Inno Setup 6） | `dist\WildCode-Desktop-Organizer-Setup-<版本>.exe` | 正式安装版，免 UAC，默认装到用户程序目录，带开始菜单、可选桌面图标、控制面板卸载项 |
+
+工具与命令：
+
+| 脚本 | 作用 |
+| --- | --- |
+| `tools\make_icon.py` | 生成 `assets\app.ico`（托盘 / exe / 安装包共用） |
+| `tools\bump_version.py <版本>` | 同步改 `organizer\appinfo.py` 与 `tools\version_info.txt` |
+| `tools\build_exe.py --mode both` | PyInstaller 出便携版 + 目录版，并用 `tools\sign.py` 盖签名 |
+| `tools\build_installer.py` | 目录版 → Inno Setup 安装包，并签名（需要 Inno Setup 6 的 `ISCC.exe`） |
+| `tools\sign.py` | 盖 `CN=WildCode` 代码签名 + DigiCert 时间戳（找不到证书或 signtool 就跳过，不阻塞） |
+| `tools\release.py` | 一键发版：升版本 → 打包 → 签名 → 写 `dist\SHA256SUMS-<版本>.txt` →（加 `--publish`）git 提交打 tag、建 GitHub Release 上传资产并核对 `releases/latest` |
+| `release.bat` | `tools\release.py` 的 GBK/CRLF 双击壳（参数原样透传，结束时 pause） |
+
+```bat
+release.bat 1.0.1                :: 升到 1.0.1.0 并本地打包（不发布）
+release.bat 1.0.1 --publish      :: 打包 + 发布 GitHub Release（tag v1.0.1.0）
+release.bat --publish            :: 用当前版本号打包 + 发布
+release.bat --skip-build --publish   :: 不重新打包，只发布 dist 里现有产物
+```
+
+发布细节（`tools\release.py`）：
+
+- 凭据：环境变量 `GH_TOKEN` / `GITHUB_TOKEN`，没有就找本机 git 凭据（`git credential fill host=github.com`）。
+- 仓库不存在时用 token 账号新建公开仓库；提交 `v<版本>`、打同名附注 tag、推送 `main` + tag。
+- Release 标题 `WildCode 桌面整理 v<版本>`，正文取 `RELEASE_NOTES.md` 里 `## v<版本>` 那一段（原样显示在客户端更新弹窗里）；先建草稿、传完资产再转正式版。
+- 上传资产：`WildCode-Desktop-Organizer-Setup-<版本>.exe`、`WildCode-DesktopOrganizer-<版本>-portable.exe`、`SHA256SUMS-<版本>.txt`。**安装包文件名必须带 `Setup`、便携版必须带 `portable`**，客户端靠这两个词挑资产。
+- 同名同版本的 Release 已是最新时默认拒绝重发（旧客户端不会把它当新版本），只能升版本号；补传资产加 `--allow-same-tag`。
+- 发布后自动轮询 `releases/latest`，核对 tag 与每个资产的名称 / 大小 / digest 才报成功。
+
+### v1.0.0.0 发版记录
+
+| 产物 | 字节 | sha256 |
+| --- | --- | --- |
+| `dist\WildCode-Desktop-Organizer-Setup-1.0.0.0.exe`（安装包，32.6 MB） | 34,158,544 | `2e746df51ebab321c544ff789299df73e1dde4dda1004e907497c0d0c5c57942` |
+| `dist\WildCode-DesktopOrganizer-1.0.0.0-portable.exe`（便携版，46.9 MB） | 49,206,136 | `e7442e01a31c38bbb8575f55f28b357199ea53155defb54734600ef6c14f798e` |
+| `dist\WildCodeDesktopOrganizer\WildCodeDesktopOrganizer.exe`（目录版主 exe） | 2,032,048 | —（目录整体 118.1 MB，不进 Release） |
+
+三份 exe 都盖了 `CN=WildCode` 签名（`Get-AuthenticodeSignature` 为 Valid），`FileVersion` 1.0.0.0。
+
+发布地址：<https://github.com/KBrown102/wildcode-desktop-organizer/releases/tag/v1.0.0.0>
+
+## 数据位置
+
+`%APPDATA%\WildCodeDesktopOrganizer\`
+
+- `config.json`：分区、手动指派、皮肤、开关状态、update 段
+- `organizer.log`：运行日志
+- `app.lock`：单实例锁
+- `cache\updates\`：自动更新下载的升级包和半截 `.part`
+
+删掉这个目录即恢复初始状态；程序本身不留注册表项（除非在托盘里开启开机自启，会写 `HKCU\...\Run\WildCodeDesktopOrganizer`）。安装版卸载只删程序目录，配置目录保留。
+
+## 不会动的东西
+
+- 不移动、不重命名、不删除桌面文件。
+- 不改系统桌面图标的真实排列；退出程序时系统图标原样恢复显示。
+- 不碰壁纸、任务栏、其他窗口。
+- 除检查更新 / 下载升级包（只访问 GitHub）外不联网，不上传，无账号，无广告。
+- 只收桌面目录（当前用户桌面 + 公共桌面）里的项目；其他位置的东西拖到面板上会提示「只收桌面上的项目」，不会搬文件。
+
+## 已知边界
+
+- 只做主屏布局，分区位置按主屏可用区域（扣掉任务栏）计算。
+- 面板靠「插到桌面宿主 WorkerW/Progman 正上方」保持桌面层；如果同时开了动态壁纸或别的桌面整理层，z 序可能需要在那个软件里关掉它自己的桌面层。
+- 虚拟项（此电脑、回收站、控制面板、网络）不可拖走、没有「打开所在位置」。
+- 自签证书只在装了 WildCode 根证书的本机显示「有效」，别的机器首次运行 SmartScreen 会提示未知发布者，点「仍要运行」即可；要消掉只能换 OV/EV 代码签名证书后重签。
+- 便携版更新是自替换：程序退出后由临时 bat 换文件再启动，换文件那 1~3 秒里别去双击旧 exe。
+
+## 工程结构
+
+```
+wildcode-desktop-organizer/
+├─ run.bat                    源码启动脚本（GBK + CRLF）
+├─ release.bat                发版脚本壳（GBK + CRLF）
+├─ RELEASE_NOTES.md           各版本更新说明（发版时取对应段落当 Release 正文）
+├─ main.py                    入口：日志、单实例锁、异常弹窗
+├─ requirements.txt
+├─ assets/
+│  └─ app.ico                 exe / 安装包 / 托盘共用图标（tools/make_icon.py 生成）
+├─ organizer/
+│  ├─ appinfo.py              标题、版本号、更新源（版本只写这一处）
+│  ├─ updater.py              检查更新、续传下载、sha256 校验、安装/便携自替换
+│  ├─ update_ui.py            检查线程、下载线程、发现新版本对话框
+│  ├─ theme.py                9 套皮肤 + 分区覆盖合成
+│  ├─ store.py                配置读写、分区、指派、布局
+│  ├─ items.py                桌面扫描、类型分类、Shell 图标提取、打开
+│  ├─ win32desk.py            桌面图标隐藏/恢复、贴桌面层、开机自启
+│  ├─ widgets.py              分区面板、图标网格/列表、外观对话框、桌面层窗口
+│  └─ app.py                  托盘、皮肤、一键整理、菜单、巡检、更新流程
+└─ tools/
+   ├─ selftest.py             隔离 APPDATA 的界面/交互自检（出报告 + 各皮肤截图）
+   ├─ selftest_update.py      本地假 API 的更新链路自检
+   ├─ make_icon.py            生成 assets/app.ico
+   ├─ bump_version.py         同步改版本号（appinfo.py + version_info.txt）
+   ├─ version_info.txt        PyInstaller 用的 exe 文件版本资源
+   ├─ sign.py                 signtool 签名封装
+   ├─ build_exe.py            PyInstaller 打包（portable / onedir / both）
+   ├─ build_installer.py      调 ISCC 打 Inno 安装包
+   ├─ release.py              一键发版（含 GitHub Release 上传与校验）
+   └─ installer/
+      ├─ WildCodeDesktopOrganizer.iss
+      └─ ChineseSimplified.isl
+```
+
+## 自检
+
+```bat
+py -3.12 tools\selftest.py %TEMP%\wc_org_selftest
+py -3.12 tools\selftest_update.py
+```
+
+`selftest.py` 在隔离的 `APPDATA` 下跑完整交互（分区、指派、锁、折叠、搜索、改名、拖动、缩放、排序、列表视图、外观对话框、9 套皮肤出图、新建/删除分区、一键整理、桌面新增临时文件自动发现、开关整理、退出恢复系统图标），结果写进 `report.txt`，截图见 `shot_*.png`。自检期间会短暂隐藏/恢复系统桌面图标，并在桌面创建、删除一个临时文件。
+
+`selftest_update.py` 起本地 HTTP 假 GitHub API，跑 64 项更新链路断言（不联网、不动桌面）。
