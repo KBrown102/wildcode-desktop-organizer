@@ -178,14 +178,31 @@ def git(*args, check=True):
     return out, err, proc.returncode
 
 
-def ensure_git(repo):
-    if not os.path.isdir(os.path.join(ROOT, ".git")):
+def ensure_git(repo, token=None):
+    fresh = not os.path.isdir(os.path.join(ROOT, ".git"))
+    if fresh:
         git("init", "-b", "main")
         print("[git] 初始化仓库 main 分支")
     name, _err, code = git("config", "user.name", check=False)
     if code != 0 or not name:
-        git("config", "user.name", "KBrown102")
-        git("config", "user.email", "KBrown102@users.noreply.github.com")
+        git("config", "user.name", repo.split("/", 1)[0])
+    _mail, _err, mail_code = git("config", "user.email", check=False)
+    if fresh or mail_code != 0 or not _mail:
+        # 新仓库用 GitHub noreply 邮箱：账号开了「保持邮箱私密」时用真实邮箱会被 GH007 拒推
+        mail = ""
+        if token:
+            try:
+                me = api("GET", "https://api.github.com/user", token=token, timeout=20)
+                login = str(me.get("login") or "")
+                uid = me.get("id")
+                if login and uid:
+                    mail = "%s+%s@users.noreply.github.com" % (uid, login)
+            except GitHubError:
+                mail = ""
+        if not mail:
+            mail = "%s@users.noreply.github.com" % repo.split("/", 1)[0]
+        git("config", "user.email", mail)
+        print("[git] 本仓库提交邮箱设为 %s" % mail)
     url = "https://github.com/%s.git" % repo
     remote, _err, code = git("remote", "get-url", "origin", check=False)
     if code != 0 or not remote:
@@ -291,7 +308,7 @@ def publish_release(repo, version, items, notes, allow_same_tag=False):
     if latest_before and latest_before.get("tag_name") == tag and not allow_same_tag:
         raise RuntimeError("Release %s 已经是 latest：同版本号重发没用，旧客户端不会更新；升个版本号再发" % tag)
 
-    ensure_git(repo)
+    ensure_git(repo, token=token)
     tag_name, _created = commit_and_tag(version, allow_same_tag=allow_same_tag)
     push_all(tag_name)
 
