@@ -39,6 +39,7 @@ for _path in (ROOT, TOOLS):
 
 USER_AGENT = "WildCode-DesktopOrganizer-Releaser"
 CHUNK = 1024 * 1024
+REPO_DESCRIPTION = "WildCode 桌面整理：免费的 Windows 桌面图标分区收纳工具，不收费、不登录、无广告"
 
 
 # ---------------------------------------------------------------- 基础
@@ -139,6 +140,13 @@ def ensure_repo(repo, token):
     info = get_repo(repo, token=token)
     if info is not None:
         print("[仓库] 已存在：%s（默认分支 %s）" % (info.get("full_name"), info.get("default_branch")))
+        if (info.get("description") or "") != REPO_DESCRIPTION:
+            try:
+                api("PATCH", "https://api.github.com/repos/%s" % repo, token=token, timeout=20,
+                    body={"description": REPO_DESCRIPTION, "homepage": "https://github.com/%s" % repo})
+                print("[仓库] 已更新简介")
+            except GitHubError as exc:
+                print("[仓库] 简介更新失败（不影响发布）：%s" % exc)
         return info
     owner, name = repo.split("/", 1)
     me = api("GET", "https://api.github.com/user", token=token, timeout=20)
@@ -147,7 +155,7 @@ def ensure_repo(repo, token):
         raise RuntimeError("仓库 %s 不存在，且当前 token 账号是 %s，无法在 %s 名下创建" % (repo, login, owner))
     created = api("POST", "https://api.github.com/user/repos", token=token, body={
         "name": name,
-        "description": "WildCode 桌面整理：免费的 Windows 桌面图标分区整理工具（Upupoo 桌面整理免费替代）",
+        "description": REPO_DESCRIPTION,
         "homepage": "https://github.com/%s" % repo,
         "private": False,
         "has_issues": False,
