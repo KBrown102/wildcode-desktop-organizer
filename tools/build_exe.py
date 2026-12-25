@@ -103,12 +103,24 @@ def installer_path(version=None):
 
 
 def kill_running():
-    """关掉还在跑的旧进程，否则 PyInstaller 覆盖 dist 下 exe 会 PermissionError。"""
-    exe = os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "System32", "taskkill.exe")
+    """只关掉本仓库 dist 下还在跑的旧进程；已安装到 Program Files 的实例不动，避免打包把用户桌面图标藏起来后进程被强杀。"""
+    script = r"""
+$root = $env:WC_REPO_ROOT
+Get-CimInstance Win32_Process | Where-Object {
+    $_.Name -eq 'WildCodeDesktopOrganizer.exe' -or $_.Name -like 'WildCode-DesktopOrganizer-*-portable.exe'
+} | Where-Object {
+    $_.ExecutablePath -and $_.ExecutablePath.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)
+} | ForEach-Object {
+    Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue
+}
+"""
     try:
-        subprocess.run([exe, "/f", "/im", APP_NAME + ".exe"], capture_output=True, timeout=20)
-        subprocess.run([exe, "/f", "/im", "WildCode-DesktopOrganizer-%s-portable.exe" % read_version()],
-                       capture_output=True, timeout=20)
+        subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+            env=dict(os.environ, WC_REPO_ROOT=ROOT),
+            capture_output=True,
+            timeout=30,
+        )
     except Exception:  # noqa: BLE001
         pass
 

@@ -2,7 +2,7 @@
 
 Windows 桌面图标分区整理工具：把系统桌面图标藏起来，改在桌面层用半透明分区面板显示，按类型自动归类，可拖动、可搜索、可折叠。
 
-纯本地 Python（PySide6）+ Win32 原生调用，不登录、无广告、没有会员、不收费；除了检查更新和下载升级包会访问 GitHub，不主动联网。界面和交互按自己想要的用法设计，代码自己写，没有照搬其他桌面整理软件。当前版本 **v1.0.1.1**。开源协议 **PolyForm Noncommercial 1.0.0**：可以自由使用和修改，不可商用，详见下方[开源协议](#开源协议)。
+纯本地 Python（PySide6）+ Win32 原生调用，不登录、无广告、没有会员、不收费；除了检查更新和下载升级包会访问 GitHub，不主动联网。界面和交互按自己想要的用法设计，代码自己写，没有照搬其他桌面整理软件。当前版本 **v1.0.2.0**。开源协议 **PolyForm Noncommercial 1.0.0**：可以自由使用和修改，不可商用，详见下方[开源协议](#开源协议)。
 
 ## 官网
 
@@ -30,7 +30,7 @@ Windows 桌面图标分区整理工具：把系统桌面图标藏起来，改在
 - **一键整理**：清掉手动指派，按类型归好，并按每个分区的图标数量重新平铺。
 - **右键菜单**：分区里的图标右键弹系统原版菜单（打开、打开方式、发送到、剪切 / 复制 / 删除 / 属性，以及压缩软件等挂上去的项，全由 Windows Shell 生成和执行），末尾追加本工具的「移到分区 / 放回自动分类 / 刷新图标」；分区标题、桌面空白处是本工具自己的菜单。
 - **指针**：分区内鼠标指针始终是系统默认箭头，在标题栏、缩放角、图标上都不改形状（拖动和改大小照常）。
-- **托盘**（蓝色四格图标）：单击开关整理；右键菜单含 开关整理、新建分区、一键整理桌面、皮肤（全部免费）、检查更新、自动检查更新、开机自动启动、退出。
+- **托盘**（黑金代码框四格图标）：单击开关整理；右键菜单含 开关整理、新建分区、一键整理桌面、皮肤（全部免费）、检查更新、自动检查更新、开机自动启动、退出。
 - **自动更新**：启动后自动查 GitHub Release（默认开了自动检查，每天最多一次），发现新版本弹窗看更新说明，点「立即更新」下载并校验 sha256，装完自动重启；也可以「跳过此版本」。托盘「检查更新」随时手动查。
 - **多显示器**：目前只铺主屏。**开机自启**：托盘菜单里可开关，默认关。
 
@@ -114,7 +114,7 @@ run.bat
 
 | 脚本 | 作用 |
 | --- | --- |
-| `tools\make_icon.py` | 生成 `assets\app.ico`（托盘 / exe / 安装包共用） |
+| `tools\make_icon.py` | 从 `assets\app_icon_1024.png` 生成 `assets\app.ico`（托盘 / exe / 安装包共用；矢量源 `assets\app_icon.svg`） |
 | `tools\bump_version.py <版本>` | 同步改 `organizer\appinfo.py` 与 `tools\version_info.txt` |
 | `tools\build_exe.py --mode both` | PyInstaller 出便携版 + 目录版，并用 `tools\sign.py` 盖签名 |
 | `tools\build_installer.py` | 目录版 → Inno Setup 安装包，并签名（需要 Inno Setup 6 的 `ISCC.exe`） |
@@ -137,6 +137,18 @@ release.bat --skip-build --publish   :: 不重新打包，只发布 dist 里现�
 - 上传资产：`WildCode-Desktop-Organizer-Setup-<版本>.exe`、`WildCode-DesktopOrganizer-<版本>-portable.exe`、`SHA256SUMS-<版本>.txt`。**安装包文件名必须带 `Setup`、便携版必须带 `portable`**，客户端靠这两个词挑资产。
 - 同名同版本的 Release 已是最新时默认拒绝重发（旧客户端不会把它当新版本），只能升版本号；补传资产加 `--allow-same-tag`。
 - 发布后自动轮询 `releases/latest`，核对 tag 与每个资产的名称 / 大小 / digest 才报成功。
+
+### v1.0.2.0 发版记录
+
+| 产物 | 字节 | sha256 |
+| --- | --- | --- |
+| `dist\WildCode-Desktop-Organizer-Setup-1.0.2.0.exe`（安装包，32.8 MB） | 34,365,448 | `3be3d9bf37f7300cf67eff8d2e01f14b07b322989233c73e8b5f8829cb5db10c` |
+| `dist\WildCodeDesktopOrganizer-1.0.2.0-portable.exe`（便携版，47.0 MB） | 49,278,088 | `8daea692747a8d5f7a07e4313efd36e15adfa07ecacce83ef5bb421fde3b5d88` |
+| `dist\WildCodeDesktopOrganizer\WildCodeDesktopOrganizer.exe`（目录版主 exe） | 2,104,128 | —（目录整体 118.2 MB，不进 Release） |
+
+三份 exe 都盖了 `CN=WildCode` 签名（`Get-AuthenticodeSignature` 为 Valid），`FileVersion` 1.0.2.0。
+
+发布地址：<https://github.com/KBrown102/wildcode-desktop-organizer/releases/tag/v1.0.2.0>
 
 ### v1.0.1.1 发版记录
 
@@ -212,7 +224,9 @@ wildcode-desktop-organizer/
 ├─ main.py                    入口：日志、单实例锁、异常弹窗
 ├─ requirements.txt
 ├─ assets/
-│  └─ app.ico                 exe / 安装包 / 托盘共用图标（tools/make_icon.py 生成）
+│  ├─ app.ico                 exe / 安装包 / 托盘共用图标（tools/make_icon.py 生成）
+│  ├─ app_icon.svg            图标矢量源文件（黑金代码框 + 白色四格）
+│  └─ app_icon_1024.png       1024×1024 透明底源图（make_icon.py 读它）
 ├─ organizer/
 │  ├─ appinfo.py              标题、版本号、更新源（版本只写这一处）
 │  ├─ shellmenu.py            系统原版右键菜单（ctypes 调 Shell IContextMenu）

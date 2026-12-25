@@ -1,7 +1,7 @@
 VSVersionInfo(
   ffi=FixedFileInfo(
-    filevers=(1, 0, 1, 1),
-    prodvers=(1, 0, 1, 1),
+    filevers=(1, 0, 2, 0),
+    prodvers=(1, 0, 2, 0),
     mask=0x3f,
     flags=0x0,
     OS=0x40004,
@@ -14,12 +14,12 @@ VSVersionInfo(
       StringTable('080404B0', [
         StringStruct('CompanyName', 'WildCode'),
         StringStruct('FileDescription', 'WildCode 桌面整理'),
-        StringStruct('FileVersion', '1.0.1.1'),
+        StringStruct('FileVersion', '1.0.2.0'),
         StringStruct('InternalName', 'WildCodeDesktopOrganizer'),
         StringStruct('LegalCopyright', 'Copyright (C) 2026'),
         StringStruct('OriginalFilename', 'WildCodeDesktopOrganizer.exe'),
         StringStruct('ProductName', 'WildCode 桌面整理'),
-        StringStruct('ProductVersion', '1.0.1.1')
+        StringStruct('ProductVersion', '1.0.2.0')
       ])
     ]),
     VarFileInfo([VarStruct('Translation', [2052, 1200])])
