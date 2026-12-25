@@ -26,7 +26,7 @@ from PySide6.QtGui import QMouseEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from organizer import store as store_mod, theme as theme_mod, win32desk
+from organizer import shellmenu, store as store_mod, theme as theme_mod, win32desk
 from organizer.app import OrganizerApp
 from organizer.widgets import HEADER_H, ZoneStyleDialog
 
@@ -107,6 +107,36 @@ def _tests():
     check("锁定的分区拒收拖入", item.key not in store.assignments)
     p_other.zone["locked"] = False
     p_other.update()
+
+    # ---------- 鼠标指针：分区内始终系统默认箭头 ----------
+    def _hover(widget, pos):
+        QApplication.sendEvent(widget, QMouseEvent(
+            QEvent.Type.MouseMove, QPointF(pos), QPointF(widget.mapToGlobal(pos)),
+            Qt.MouseButton.NoButton, Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier))
+
+    _hover(p_prog, QPoint(60, 18))                       # 标题栏（原本会变 SizeAll）
+    arrow_header = p_prog.cursor().shape() == Qt.CursorShape.ArrowCursor
+    _hover(p_prog, QPoint(p_prog.width() - 6, p_prog.height() - 6))  # 右下角（原本会变 SizeFDiag）
+    arrow_grip = p_prog.cursor().shape() == Qt.CursorShape.ArrowCursor
+    _hover(p_prog.icon_view, p_prog.icon_view._cell_rect(0).center())  # 图标上
+    arrow_icon = p_prog.icon_view.cursor().shape() == Qt.CursorShape.ArrowCursor
+    check("分区标题 / 缩放角 / 图标上的指针都是系统默认箭头",
+          arrow_header and arrow_grip and arrow_icon
+          and not p_prog.testAttribute(Qt.WidgetAttribute.WA_SetCursor)
+          and not p_prog.icon_view.testAttribute(Qt.WidgetAttribute.WA_SetCursor),
+          (arrow_header, arrow_grip, arrow_icon))
+
+    # ---------- 右键菜单：系统原版 Shell 菜单 ----------
+    native = shellmenu.query_menu_items(p_prog.shown[0], int(overlay.winId()))
+    native_texts = [t for _c, t, _e in native]
+    check("原生右键菜单：真实桌面项能取到系统菜单（打开/属性等）",
+          len(native) >= 3 and any("打开" in t for t in native_texts)
+          and any("属性" in t for t in native_texts), native_texts[:8])
+    virt_item = [it for it in sys_panel.shown if it.virtual][0]
+    native_v = shellmenu.query_menu_items(virt_item, int(overlay.winId()))
+    native_v_texts = [t for _c, t, _e in native_v]
+    check("原生右键菜单：系统虚拟图标（%s）也能取到系统菜单" % virt_item.name,
+          len(native_v) >= 2 and any("打开" in t for t in native_v_texts), native_v_texts[:8])
 
     # ---------- 按钮：锁定 ----------
     rects = p_prog._btn_rects()

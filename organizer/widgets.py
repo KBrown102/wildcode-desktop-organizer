@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import ctypes
 import ctypes.wintypes as wt
+import logging
 
 from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import (
@@ -20,9 +21,12 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QLineEdit, QMenu, QPushButton, QSlider, QVBoxLayout, QWidget
 
+from . import shellmenu
 from . import store as store_mod
 from . import theme as theme_mod
 from . import win32desk
+
+log = logging.getLogger("wc_organizer")
 
 MIME_ITEM = "application/x-wc-desktop-item"
 HEADER_H = store_mod.HEADER_H
@@ -363,7 +367,8 @@ class IconView(QWidget):
             self.update()
 
     def contextMenuEvent(self, event):
-        index = self._index_at(event.position().toPoint())
+        # 注意：QContextMenuEvent 只有 pos()/globalPos()，没有 position()（之前写成 position() 右键会抛异常、菜单弹不出来）
+        index = self._index_at(event.pos())
         if index >= 0:
             self._selected = self.items[index].key
             self.update()
@@ -757,12 +762,7 @@ class ZonePanel(QWidget):
         if hover != self._hover_btn:
             self._hover_btn = hover
             self.update()
-        if self._grip_at(pos):
-            self.setCursor(Qt.CursorShape.SizeFDiagCursor)
-        elif pos.y() < HEADER_H and not self._btn_at(pos) and not self.zone.get("locked"):
-            self.setCursor(Qt.CursorShape.SizeAllCursor)
-        else:
-            self.unsetCursor()
+        # 指针保持系统默认箭头：不按位置改光标形状（拖动 / 缩放功能不受影响）
 
         if self._move_origin is not None:
             origin, ox, oy = self._move_origin
@@ -806,7 +806,6 @@ class ZonePanel(QWidget):
         if self._hover_btn:
             self._hover_btn = None
             self.update()
-        self.unsetCursor()
 
     def contextMenuEvent(self, event):
         pos = event.pos()
@@ -861,6 +860,35 @@ class ZonePanel(QWidget):
 
     # ---- 菜单 ----
     def show_item_menu(self, item, global_pos):
+        """右键图标：弹系统原版菜单（Shell IContextMenu），末尾追加本工具自己的几项。"""
+        overlay = self.overlay
+        store = overlay.store
+        zones = [{"id": z["id"], "name": z["name"]} for z in store.zones]
+        current = store.zone_for(item.key, item.kind)
+        try:
+            result = shellmenu.show_menu(
+                int(overlay.winId()), item, global_pos.x(), global_pos.y(),
+                zones=zones, current_zone=current, can_reset=item.key in store.assignments)
+        except Exception:  # noqa: BLE001
+            log.exception("native item menu failed")
+            result = ("fallback", None)
+        if result is None:
+            return
+        action, value = result
+        if action == "zone":
+            overlay.assign_item_to_zone(item.key, value)
+        elif action == "reset":
+            overlay.reset_item(item.key)
+        elif action == "refresh":
+            overlay.refresh_icon(item.key)
+        elif action == "shell":
+            # 删除 / 重命名 / 解压之类由 Shell 去做，等一拍再刷新列表（轮询也会兜底）
+            QTimer.singleShot(450, overlay.rescan_now)
+        elif action == "fallback":
+            self._show_simple_item_menu(item, global_pos)
+
+    def _show_simple_item_menu(self, item, global_pos):
+        """旧版简化菜单：只在原生 Shell 菜单起不来时兜底。"""
         overlay = self.overlay
         menu = styled_menu(self)
         act_open = QAction("打开", menu)
@@ -1320,6 +1348,11 @@ class OverlayWindow(QWidget):
 
     def organize_all(self):
         self.app.organize_all()
+
+    def rescan_now(self):
+        self.app.rescan(force=True)
+        for panel in self.panels.values():
+            panel.icon_view.update()
 
     # ---- 空白处菜单 ----
     def contextMenuEvent(self, event):
