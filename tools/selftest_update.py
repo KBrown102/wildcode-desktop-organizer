@@ -258,6 +258,66 @@ def main():
         handle.write(new_bytes)
     text = updater.swap_script_text(target_exe, new_path, wait_ms=100)
     check("自替换脚本带引号保护与启动/重试", '"%TARGET%"' in text and "start" in text and ":retry" in text)
+
+    # 回归：onefile 自替换后新 exe 报 "Failed to load Python DLL ...\_MEIxxx\python312.dll"
+    # 根因是子进程继承了 PyInstaller 注入的 _PYI_* 变量，新 exe 复用旧进程的 _MEI 解包目录。
+    fake_env = dict(os.environ)
+    fake_env.update({
+        "_PYI_APPLICATION_HOME_DIR": r"C:\Temp\_MEI00007f602",
+        "_PYI_ARCHIVE_FILE": target_exe,
+        "_PYI_PARENT_PROCESS_LEVEL": "1",
+        "_PYI_SPLASH_IPC": "0",
+        "_MEIPASS2": r"C:\Temp\_MEI00007f602",
+        "WC_KEEP_ME": "ok",
+    })
+    clean = updater.child_env(fake_env)
+    check("child_env 清掉 PyInstaller onefile 变量并保留其他变量",
+          not any(k.upper().startswith(("_PYI", "_MEIPASS")) for k in clean)
+          and clean.get("PYINSTALLER_RESET_ENVIRONMENT") == "1"
+          and clean.get("WC_KEEP_ME") == "ok",
+          sorted(k for k in clean if k.upper().startswith(("_PYI", "_MEI"))))
+    check("自替换脚本显式清掉 PyInstaller 变量并带重置标记",
+          'set "_PYI_APPLICATION_HOME_DIR="' in text
+          and 'set "_PYI_ARCHIVE_FILE="' in text
+          and 'set "_PYI_PARENT_PROCESS_LEVEL="' in text
+          and 'set "PYINSTALLER_RESET_ENVIRONMENT=1"' in text)
+
+    real_popen = updater.subprocess.Popen
+    captured = {}
+
+    def fake_popen(args, **kwargs):
+        captured["args"] = list(args)
+        captured["env"] = kwargs.get("env")
+        return object()
+
+    stale = {"_PYI_APPLICATION_HOME_DIR": r"C:\Temp\_MEI00007f602",
+             "_PYI_ARCHIVE_FILE": target_exe,
+             "_PYI_PARENT_PROCESS_LEVEL": "1"}
+    updater.subprocess.Popen = fake_popen
+    try:
+        for key, value in stale.items():
+            os.environ[key] = value
+        ok_apply, msg_apply = updater.apply_portable(new_path, target_exe, wait_ms=100)
+        apply_env = captured.get("env") or {}
+        captured.clear()
+        ok_install, msg_install = updater.install(new_path, silent=True)
+        install_env = captured.get("env") or {}
+    finally:
+        updater.subprocess.Popen = real_popen
+        for key in stale:
+            os.environ.pop(key, None)
+    check("apply_portable 给自替换脚本干净环境",
+          ok_apply and isinstance(apply_env, dict)
+          and not any(k.upper().startswith(("_PYI", "_MEIPASS")) for k in apply_env)
+          and apply_env.get("PYINSTALLER_RESET_ENVIRONMENT") == "1",
+          msg_apply)
+    check("install() 调起安装包时也给干净环境",
+          ok_install and isinstance(install_env, dict)
+          and not any(k.upper().startswith(("_PYI", "_MEIPASS")) for k in install_env)
+          and install_env.get("PYINSTALLER_RESET_ENVIRONMENT") == "1",
+          msg_install)
+    check("安装版仍带静默参数调起", captured.get("args") == [new_path, "/SILENT", "/NORESTART", "/CLOSEAPPLICATIONS"], captured.get("args"))
+
     started, msg = updater.apply_portable(new_path, target_exe, wait_ms=100)
     check("apply_portable 启动自替换脚本", started, msg)
     replaced = False

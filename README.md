@@ -2,7 +2,7 @@
 
 Windows 桌面图标分区整理工具：把系统桌面图标藏起来，改在桌面层用半透明分区面板显示，按类型自动归类，可拖动、可搜索、可折叠。
 
-纯本地 Python（PySide6）+ Win32 原生调用，不登录、无广告、没有会员、不收费；除了检查更新和下载升级包会访问 GitHub，不主动联网。界面和交互按自己想要的用法设计，代码自己写，没有照搬其他桌面整理软件。当前版本 **v1.0.1.0**。开源协议 **PolyForm Noncommercial 1.0.0**：可以自由使用和修改，不可商用，详见下方[开源协议](#开源协议)。
+纯本地 Python（PySide6）+ Win32 原生调用，不登录、无广告、没有会员、不收费；除了检查更新和下载升级包会访问 GitHub，不主动联网。界面和交互按自己想要的用法设计，代码自己写，没有照搬其他桌面整理软件。当前版本 **v1.0.1.1**。开源协议 **PolyForm Noncommercial 1.0.0**：可以自由使用和修改，不可商用，详见下方[开源协议](#开源协议)。
 
 ## 官网
 
@@ -77,12 +77,14 @@ UPDATE_URL = "https://github.com/%s/releases"
 | 便携版（单文件 exe，无 `unins000.exe`） | 文件名含 `portable` 的 `.exe` | 先恢复桌面图标退出程序 → 写一个自替换 bat（等进程退出 → 旧 exe 改名 `.old` → 新 exe 放到位 → 启动新版 → 清理） |
 | 源码运行（`py -3.12 main.py`） | 含 `Setup` 的 `.exe` | 只下载并打开发布页，不自动覆盖 |
 
+便携版自替换时，拉起 bat 的环境和 bat 自己都会先清掉 PyInstaller 注入的 `_PYI_*` / `_MEIPASS*` 变量，并带上 `PYINSTALLER_RESET_ENVIRONMENT=1`。不清的话，新 exe 的引导器会以为自己是旧进程解包出来的子进程，去复用旧进程的 `%TEMP%\_MEIxxxx` 解包目录；旧进程一退出那个目录就被删掉，新 exe 启动就弹 `Failed to load Python DLL ... python312.dll`（v1.0.1.0 及更早的便携版踩过这个坑，已在 v1.0.1.1 修复）。
+
 下载：`urllib` 流式写 `.part` 到 `%APPDATA%\WildCodeDesktopOrganizer\cache\updates\`，支持 Range 断点续传；下完核对文件大小与 release 资产里的 sha256 摘要，两项都对才改成正式文件名，否则删掉重下。下载过程有进度对话框，可取消。
 
 自测（本地假 GitHub API + 假安装包，不联网）：
 
 ```bat
-py -3.12 tools\selftest_update.py        :: 64 项：版本比较 / 挑资产 / check 各分支 / 下载续传 / 校验 / 跳过 / 便携自替换 / 对话框 / 控制器分支
+py -3.12 tools\selftest_update.py        :: 69 项：版本比较 / 挑资产 / check 各分支 / 下载续传 / 校验 / 跳过 / 便携自替换（含子进程干净环境）/ 对话框 / 控制器分支
 ```
 
 ## 运行（源码）
@@ -135,6 +137,18 @@ release.bat --skip-build --publish   :: 不重新打包，只发布 dist 里现�
 - 上传资产：`WildCode-Desktop-Organizer-Setup-<版本>.exe`、`WildCode-DesktopOrganizer-<版本>-portable.exe`、`SHA256SUMS-<版本>.txt`。**安装包文件名必须带 `Setup`、便携版必须带 `portable`**，客户端靠这两个词挑资产。
 - 同名同版本的 Release 已是最新时默认拒绝重发（旧客户端不会把它当新版本），只能升版本号；补传资产加 `--allow-same-tag`。
 - 发布后自动轮询 `releases/latest`，核对 tag 与每个资产的名称 / 大小 / digest 才报成功。
+
+### v1.0.1.1 发版记录
+
+| 产物 | 字节 | sha256 |
+| --- | --- | --- |
+| `dist\WildCode-Desktop-Organizer-Setup-1.0.1.1.exe`（安装包，32.6 MB） | 34,187,808 | `095c9c58fce7860aa9b5c23771858a818c06381f327cea83f0ecfb68fecf3419` |
+| `dist\WildCode-DesktopOrganizer-1.0.1.1-portable.exe`（便携版，46.9 MB） | 49,216,336 | `031134f3468a044b4843ae586ee767fa60d9a9a86243478c7f43d04dc8838dbd` |
+| `dist\WildCodeDesktopOrganizer\WildCodeDesktopOrganizer.exe`（目录版主 exe） | 2,042,688 | —（目录整体 118.1 MB，不进 Release） |
+
+三份 exe 都盖了 `CN=WildCode` 签名（`Get-AuthenticodeSignature` 为 Valid），`FileVersion` 1.0.1.1。
+
+发布地址：<https://github.com/KBrown102/wildcode-desktop-organizer/releases/tag/v1.0.1.1>
 
 ### v1.0.1.0 发版记录
 
@@ -234,7 +248,7 @@ py -3.12 tools\selftest_update.py
 
 `selftest.py` 在隔离的 `APPDATA` 下跑完整交互（分区、指派、锁、折叠、搜索、改名、拖动、缩放、排序、列表视图、图标右键走系统原生菜单、分区内指针为默认箭头、外观对话框、9 套皮肤出图、新建/删除分区、一键整理、桌面新增临时文件自动发现、开关整理、退出恢复系统图标），结果写进 `report.txt`，截图见 `shot_*.png`。自检期间会短暂隐藏/恢复系统桌面图标，并在桌面创建、删除一个临时文件。
 
-`selftest_update.py` 起本地 HTTP 假 GitHub API，跑 64 项更新链路断言（不联网、不动桌面）。
+`selftest_update.py` 起本地 HTTP 假 GitHub API，跑 69 项更新链路断言（不联网、不动桌面），其中包含便携版自替换脚本的真实执行。
 
 ## 开源协议
 

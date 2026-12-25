@@ -363,6 +363,25 @@ def download(asset, dest_dir=None, progress=None, cancel=None, timeout=30):
 
 
 # ---------------------------------------------------------------- 安装
+def child_env(source=None):
+    """给要启动的子进程一份干净的环境变量。
+
+    PyInstaller onefile 的引导器会给进程注入 _PYI_ARCHIVE_FILE、_PYI_APPLICATION_HOME_DIR、
+    _PYI_PARENT_PROCESS_LEVEL 等变量。从 Python 进程里直接 start 同路径的新 exe 时，
+    新 exe 的引导器看到这些变量，会以为自己是旧进程解包出来的子进程，不重新解包，
+    直接去旧进程的 %TEMP%\\_MEIxxxx 里加载 python312.dll——旧进程一退出那个目录就被删了，
+    于是弹「Failed to load Python DLL ... 找不到指定的模块」。清掉它们，再带上
+    PYINSTALLER_RESET_ENVIRONMENT=1 让引导器按顶层进程重新解包。
+    """
+    env = dict(os.environ if source is None else source)
+    for key in list(env):
+        upper = key.upper()
+        if upper.startswith("_PYI") or upper.startswith("_MEIPASS"):
+            env.pop(key, None)
+    env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+    return env
+
+
 def install(path, silent=True):
     """调起 Inno 安装包。静默安装结束后安装包会按自己的 [Run] 段重新拉起新版本。"""
     if not path or not os.path.isfile(path):
@@ -371,17 +390,27 @@ def install(path, silent=True):
     if silent:
         args += ["/SILENT", "/NORESTART", "/CLOSEAPPLICATIONS"]
     try:
-        subprocess.Popen(args, close_fds=True)
+        subprocess.Popen(args, close_fds=True, env=child_env())
         return True, ""
     except OSError as exc:
         return False, "启动安装包失败：%s" % exc
 
 
 def swap_script_text(target_exe, new_file, wait_ms=1800):
-    """便携版自替换 bat：等本进程退出 → 旧 exe 改名 .old → 新 exe 放到位 → 启动 → 清理。"""
+    """便携版自替换 bat：等本进程退出 → 旧 exe 改名 .old → 新 exe 放到位 → 启动 → 清理。
+
+    bat 里再显式清一遍 PyInstaller 变量并带重置标记，双保险防止新 exe 复用旧 _MEI 目录。
+    """
     lines = [
         "@echo off",
         "setlocal",
+        'set "_PYI_APPLICATION_HOME_DIR="',
+        'set "_PYI_ARCHIVE_FILE="',
+        'set "_PYI_PARENT_PROCESS_LEVEL="',
+        'set "_PYI_SPLASH_IPC="',
+        'set "_MEIPASS2="',
+        'set "_MEIPASS="',
+        'set "PYINSTALLER_RESET_ENVIRONMENT=1"',
         'set "TARGET=%s"' % target_exe,
         'set "NEW=%s"' % new_file,
         "ping -n 1 -w %d 127.0.0.1 >nul" % int(wait_ms),
@@ -423,7 +452,7 @@ def apply_portable(new_file, target_exe=None, wait_ms=1800):
         with open(bat, "w", encoding="gbk", errors="replace", newline="") as handle:
             handle.write(text)
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-        subprocess.Popen(["cmd.exe", "/c", bat], creationflags=flags, close_fds=True)
+        subprocess.Popen(["cmd.exe", "/c", bat], creationflags=flags, close_fds=True, env=child_env())
         return True, ""
     except OSError as exc:
         return False, "启动自替换脚本失败：%s" % exc
