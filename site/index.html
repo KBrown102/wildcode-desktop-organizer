@@ -118,6 +118,30 @@ code{
 
 /* ============ 首屏桌面演示 ============ */
 .desk-wrap{max-width:1100px;margin:0 auto}
+.stage-shell{
+  max-width:1100px;margin:0 auto;border-radius:20px;overflow:hidden;
+  border:1px solid rgba(214,228,246,.14);background:rgba(9,14,24,.76);
+  box-shadow:0 44px 110px -26px rgba(0,0,0,.9),0 0 100px -40px rgba(111,147,205,.38);
+  backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);
+}
+.stage-bar{display:flex;align-items:center;gap:12px;padding:10px 14px;border-bottom:1px solid var(--line-soft);background:rgba(11,17,29,.78)}
+.stage-dots{display:flex;gap:6px;flex:none}
+.stage-dots i{width:8px;height:8px;border-radius:50%;background:rgba(214,228,246,.2)}
+.stage-title{font-family:var(--font-disp);font-size:12px;font-weight:600;letter-spacing:.04em;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.stage-tabs{display:flex;gap:4px;margin-left:auto;padding:3px;border-radius:10px;border:1px solid var(--line-soft);background:rgba(214,228,246,.045);flex:none}
+.stage-tab{padding:5px 13px;border-radius:7px;font-size:12px;color:var(--dim);transition:color .2s,background .2s,box-shadow .2s}
+.stage-tab:hover{color:var(--ink)}
+.stage-tab.on{background:rgba(111,147,205,.26);color:var(--ink);box-shadow:inset 0 0 0 1px rgba(167,192,245,.36)}
+.stage-pane{display:none}
+.stage-pane.on{display:block}
+.stage-pane[hidden]{display:none}
+.real-shot{position:relative;display:block;background:#05080d}
+.real-shot img{width:100%;height:auto;aspect-ratio:16/9;object-fit:cover;display:block}
+.real-cap{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px 16px;padding:11px 16px;border-top:1px solid var(--line-soft);background:rgba(9,14,24,.55);font-size:12px;color:var(--faint)}
+.real-cap b{color:var(--dim);font-weight:500}
+.demo-pane .desk{border-radius:0;border:none;box-shadow:none}
+.demo-pane .mock-bar{padding:0 16px}
+.demo-pane .desk-hint{padding:0 16px 14px}
 .desk{
   --zp:15,19,27;--za:.72;--zb:rgba(255,255,255,.12);--zt:#f5f7fb;--zx:#e8ecf4;--zm:#98a2b8;--zac:#5b8cff;--zr:16px;--zf:12px;
   position:relative;aspect-ratio:16/9;width:100%;border-radius:18px;overflow:hidden;
@@ -299,6 +323,65 @@ code{
 .safe-card.no .safe-list li i{background:var(--mint)}
 .safe-note{margin-top:16px;font-size:12px;color:var(--faint);line-height:1.7}
 
+/* ============ 可逆性演示 ============ */
+.revert{margin-top:18px;display:grid;grid-template-columns:.88fr 1.12fr;gap:24px;align-items:center;padding:24px;border-radius:20px;border:1px solid var(--line);background:var(--card);backdrop-filter:blur(12px)}
+.rev-copy .sec-tag{margin-bottom:6px}
+.rev-copy h3{font-size:clamp(19px,2.2vw,23px);font-weight:800;line-height:1.35;letter-spacing:-.01em}
+.rev-copy p{font-size:13.5px;color:var(--dim);line-height:1.75;margin-top:9px}
+.rev-toggle{display:inline-flex;gap:4px;padding:4px;border-radius:12px;border:1px solid var(--line);background:rgba(214,228,246,.04);margin-top:16px}
+.rev-toggle button{padding:8px 16px;border-radius:9px;font-size:13px;color:var(--dim);transition:color .2s,background .2s,box-shadow .2s}
+.rev-toggle button:hover{color:var(--ink)}
+.rev-toggle button.on{background:linear-gradient(135deg,rgba(154,185,242,.28),rgba(107,127,224,.26));color:var(--ink);box-shadow:inset 0 0 0 1px rgba(167,192,245,.36)}
+.rev-status{font-size:12.5px;color:var(--dim);margin-top:12px;min-height:42px}
+.rev-status b{color:var(--blue-hi);font-weight:500}
+.rev-status.off b{color:var(--mint)}
+.rev-stage{position:relative;aspect-ratio:16/9;border-radius:15px;overflow:hidden;border:1px solid rgba(214,228,246,.14);background:#0b1422;box-shadow:0 24px 60px -24px rgba(0,0,0,.75);user-select:none}
+.rv-bg{position:absolute;inset:0;background-size:cover;background-position:center}
+.rv-bg::after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(4,8,15,.14),rgba(4,8,15,.4))}
+.rv-native{position:absolute;left:22px;top:20px;display:grid;grid-template-columns:repeat(4,64px);gap:14px 8px}
+.rv-ni{display:flex;flex-direction:column;align-items:center;gap:5px;font-size:10.5px;color:#F2F6FF;text-shadow:0 1px 4px rgba(0,0,0,.85);opacity:0;transform:translateY(6px);transition:opacity .4s ease,transform .4s ease}
+.rv-ni .ic{width:36px;height:36px;border-radius:9px;display:grid;place-items:center;box-shadow:0 6px 16px -6px rgba(0,0,0,.6),inset 0 1px 0 rgba(255,255,255,.22)}
+.rv-ni .ic svg{width:19px;height:19px;fill:none;stroke:#fff;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.revert.off .rv-ni{opacity:1;transform:none}
+.rv-overlay{position:absolute;inset:0;padding:16px 18px;display:flex;flex-direction:column;gap:9px;background:rgba(4,8,15,.12);opacity:1;transform:none;transition:opacity .38s ease,transform .38s ease}
+.revert.off .rv-overlay{opacity:0;transform:translateY(8px) scale(.985);pointer-events:none}
+.rv-zone{width:min(72%,345px);border-radius:12px;border:1px solid rgba(255,255,255,.14);background:rgba(15,19,27,.74);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);padding:8px 11px 10px;box-shadow:0 14px 32px -16px rgba(0,0,0,.65);color:#EEF4FF}
+.rv-zh{display:flex;align-items:center;gap:6px;font-size:11.5px;font-weight:600;margin-bottom:7px}
+.rv-zh i{width:5px;height:5px;border-radius:50%;background:#5b8cff;box-shadow:0 0 7px #5b8cff;flex:none}
+.rv-zh span{margin-left:auto;font-size:10px;color:#98a2b8;font-weight:400}
+.rv-items{display:flex;gap:12px}
+.rv-item{display:flex;flex-direction:column;align-items:center;gap:4px;font-size:10px;color:#E8ECF4;min-width:0}
+.rv-item .ic{width:28px;height:28px;border-radius:7px;display:grid;place-items:center;flex:none;box-shadow:0 4px 10px -5px rgba(0,0,0,.5)}
+.rv-item .ic svg{width:15px;height:15px;fill:none;stroke:#fff;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.rv-badge{position:absolute;right:12px;top:12px;padding:4px 10px;border-radius:999px;font-size:11px;background:rgba(10,16,27,.8);border:1px solid rgba(167,192,245,.28);color:#DCE8FF;backdrop-filter:blur(10px);transition:border-color .3s,color .3s}
+.revert.off .rv-badge{border-color:rgba(122,215,196,.36);color:#BDF3E7}
+
+/* ============ 最近更新 ============ */
+.updates{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+.upd{display:flex;flex-direction:column;gap:7px;padding:20px 20px 18px;border-radius:16px;border:1px solid var(--line);background:var(--card);backdrop-filter:blur(12px);transition:border-color .2s,background .2s,transform .2s}
+.upd:hover{border-color:rgba(167,192,245,.26);background:rgba(17,26,42,.82);transform:translateY(-2px)}
+.upd-top{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.upd-tag{font-family:var(--font-disp);font-size:12px;font-weight:700;letter-spacing:.03em;color:var(--blue-hi);padding:2px 9px;border-radius:999px;border:1px solid rgba(167,192,245,.28);background:rgba(111,147,205,.12)}
+.upd time{font-size:11.5px;color:var(--faint);font-variant-numeric:tabular-nums}
+.upd h3{font-size:14.5px;font-weight:600;line-height:1.5;margin-top:2px}
+.upd p{font-size:12.5px;color:var(--dim);line-height:1.72;flex:1}
+.upd a{font-size:11.5px;color:var(--blue-hi);display:inline-flex;align-items:center;gap:4px;margin-top:4px}
+.upd a:hover{text-decoration:underline;text-underline-offset:3px}
+.upd-more{text-align:center;margin-top:18px;font-size:13px;color:var(--dim)}
+.upd-more a{color:var(--blue-hi);border-bottom:1px dashed rgba(167,192,245,.4)}
+
+/* ============ 结尾 CTA ============ */
+.end-cta{position:relative;z-index:2;padding:16px 0 12px}
+.end-box{position:relative;overflow:hidden;text-align:center;padding:38px 28px 34px;border-radius:22px;border:1px solid rgba(167,192,245,.22);background:linear-gradient(145deg,rgba(23,35,59,.9),rgba(10,15,27,.88));box-shadow:0 30px 80px -36px rgba(0,0,0,.85);backdrop-filter:blur(14px)}
+.end-box::before{content:"";position:absolute;inset:0;pointer-events:none;background:radial-gradient(520px 260px at 50% 0%,rgba(111,147,205,.22),transparent 68%)}
+.end-box>*{position:relative}
+.end-box h2{font-size:clamp(22px,3vw,32px);font-weight:800;letter-spacing:-.01em;line-height:1.3}
+.end-box p{font-size:13.5px;color:var(--dim);max-width:620px;margin:10px auto 0}
+.end-cta-row{display:flex;justify-content:center;flex-wrap:wrap;gap:10px;margin-top:20px}
+.end-links{margin-top:14px;font-size:12px;color:var(--faint)}
+.end-links a{color:var(--dim);margin:0 8px;border-bottom:1px dashed rgba(167,192,245,.34)}
+.end-links a:hover{color:var(--ink)}
+
 /* ============ 下载 ============ */
 .download{
   display:grid;grid-template-columns:1fr 1fr;gap:28px;padding:34px;border-radius:22px;
@@ -339,16 +422,34 @@ code{
 .faq .ans a{color:var(--blue-hi);border-bottom:1px dashed rgba(167,192,245,.4)}
 
 /* ============ 页脚 ============ */
-footer{position:relative;z-index:2;border-top:1px solid var(--line-soft);padding:46px 0 36px;margin-top:20px}
-.foot{display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;gap:22px}
+footer{position:relative;z-index:2;border-top:1px solid var(--line-soft);padding:42px 0 34px;margin-top:20px}
+.foot{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:18px}
 .foot-brand{display:flex;align-items:center;gap:12px}
 .foot-brand img{width:38px;height:38px;border-radius:10px}
 .foot-brand b{display:block;font-size:14.5px;font-weight:600}
 .foot-brand small{display:block;font-size:11.5px;color:var(--faint);margin-top:2px}
-.foot-links{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;max-width:560px;justify-content:flex-end}
+.foot-links{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;max-width:580px;justify-content:flex-end}
 .foot-links a{font-size:12.5px;color:var(--dim);transition:color .2s}
 .foot-links a:hover{color:var(--ink)}
-.foot-bottom{width:100%;display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;border-top:1px solid var(--line-soft);padding-top:18px;margin-top:4px;font-size:11.5px;color:var(--faint)}
+.foot-series{margin-top:26px;padding-top:22px;border-top:1px solid var(--line-soft)}
+.series-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}
+.series-head>span{font-family:var(--font-disp);font-size:11px;font-weight:700;letter-spacing:.18em;color:var(--faint)}
+.series-head a{font-size:12px;color:var(--dim);transition:color .2s}
+.series-head a:hover{color:var(--blue-hi)}
+.series-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(215px,1fr));gap:10px}
+.series-card{display:flex;align-items:center;gap:11px;min-width:0;padding:12px 13px;border-radius:13px;border:1px solid var(--line);background:rgba(214,228,246,.028);transition:border-color .2s,background .2s,transform .2s}
+.series-card:hover{border-color:rgba(167,192,245,.3);background:rgba(111,147,205,.09);transform:translateY(-1px)}
+.series-card img{width:32px;height:32px;border-radius:9px;flex:none;object-fit:cover}
+.series-card .series-text{min-width:0;display:flex;flex-direction:column;gap:2px}
+.series-card b{font-size:12.5px;font-weight:600;color:var(--ink);display:flex;align-items:center;gap:6px;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.series-card small{font-size:11px;color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.series-card.current{border-color:rgba(167,192,245,.36);background:rgba(111,147,205,.11)}
+.series-card em{font-style:normal;font-family:var(--font-body);font-size:9.5px;font-weight:500;color:var(--blue-hi);border:1px solid rgba(167,192,245,.3);border-radius:999px;padding:0 5px;line-height:1.5;flex:none}
+.series-card.more{border-style:dashed;color:var(--dim)}
+.series-card.more:hover{border-color:rgba(167,192,245,.3)}
+.series-more-ico{width:32px;height:32px;border-radius:9px;border:1px dashed var(--line);display:grid;place-items:center;font-family:var(--font-disp);font-size:16px;color:var(--dim);flex:none}
+.series-card.more b{color:var(--dim);font-weight:500}
+.foot-bottom{width:100%;display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;border-top:1px solid var(--line-soft);padding-top:18px;margin-top:22px;font-size:11.5px;color:var(--faint)}
 
 /* ============ 响应式 ============ */
 @media(max-width:960px){
@@ -363,11 +464,13 @@ footer{position:relative;z-index:2;border-top:1px solid var(--line-soft);padding
   .nav-burger{display:flex}
   .feat-grid{grid-template-columns:repeat(2,1fr)}
   .lab{grid-template-columns:1fr}
+  .revert{grid-template-columns:1fr}
   .download{grid-template-columns:1fr;padding:26px}
   .stats{grid-template-columns:repeat(2,1fr)}
   .foot-links{justify-content:flex-start;max-width:none}
 }
 @media(max-width:860px){
+  .updates{grid-template-columns:1fr}
   .desk{aspect-ratio:auto;display:flex;flex-direction:column}
   .desk-bg{position:relative;height:120px;flex:none}
   .desk-shade{display:none}
@@ -391,6 +494,24 @@ footer{position:relative;z-index:2;border-top:1px solid var(--line-soft);padding
   .sl-row{grid-template-columns:52px 1fr 42px}
   .faq summary{padding:15px 16px;font-size:14px}
   .faq .ans{padding:0 16px 16px}
+  .stage-bar{padding:9px 10px;gap:8px}
+  .stage-title{display:none}
+  .stage-tab{padding:5px 11px}
+  .real-cap{padding:10px 12px;font-size:11.5px}
+  .demo-pane .mock-bar{padding:0 12px}
+  .demo-pane .desk-hint{padding:0 12px 12px}
+  .revert{padding:18px}
+  .rev-stage{aspect-ratio:auto;height:252px}
+  .rv-native{left:14px;top:14px;grid-template-columns:repeat(4,56px);gap:10px 4px}
+  .rv-ni{font-size:9.5px}
+  .rv-ni .ic{width:32px;height:32px}
+  .rv-overlay{padding:38px 12px 12px;gap:8px}
+  .rv-zone{width:74%;padding:7px 9px 9px}
+  .rv-items{gap:9px}
+  .rv-item .ic{width:25px;height:25px}
+  .rv-badge{right:9px;top:9px;font-size:10px;padding:3px 8px}
+  .end-box{padding:28px 18px 26px}
+  .series-head{flex-wrap:wrap;gap:6px 12px}
 }
 @media(max-width:520px){
   .zones{grid-template-columns:1fr}
@@ -422,6 +543,7 @@ footer{position:relative;z-index:2;border-top:1px solid var(--line-soft);padding
       <a href="#features">核心功能</a>
       <a href="#look">九套皮肤</a>
       <a href="#safe">安全边界</a>
+      <a href="#updates">更新记录</a>
       <a href="#download">下载</a>
       <a href="#faq">常见问题</a>
       <a class="nav-gh" href="https://github.com/KBrown102/wildcode-desktop-organizer" target="_blank" rel="noopener">
@@ -438,7 +560,7 @@ footer{position:relative;z-index:2;border-top:1px solid var(--line-soft);padding
 <header class="hero" id="top">
   <div class="wrap">
     <div class="hero-head">
-      <span class="kicker"><i></i>WildCode 桌面整理 · Windows 桌面分区 v1.0.0.0</span>
+      <span class="kicker"><i></i>WildCode 桌面整理 · Windows 桌面分区 v1.0.1.1</span>
       <h1>桌面图标不删不改，<br><em>收进半透明分区里</em></h1>
       <p class="hero-sub">系统桌面图标藏起来，换成贴在壁纸上的半透明分区：按类型自动归类，拖到别的分区就手动固定，退出或关掉整理立刻恢复原样。纯本地运行，不登录、无广告、没有会员。</p>
       <div class="hero-cta">
@@ -449,7 +571,7 @@ footer{position:relative;z-index:2;border-top:1px solid var(--line-soft);padding
         <a class="btn btn-ghost" href="#deskDemo">上手拖一拖试试</a>
       </div>
       <div class="hero-meta">
-        <span><i></i>v1.0.0.0</span>
+        <span><i></i>v1.0.1.1</span>
         <span><i></i>Windows 10 / 11 x64</span>
         <span><i></i>安装版 / 便携版</span>
         <span><i></i>9 套皮肤全部免费</span>
@@ -457,43 +579,60 @@ footer{position:relative;z-index:2;border-top:1px solid var(--line-soft);padding
       </div>
     </div>
 
-    <!-- 可交互桌面演示 -->
-    <div class="desk-wrap reveal" id="deskDemo">
-      <div class="desk" id="desk">
-        <div class="desk-bg" id="deskBg" style="background-image:url('https://wildcode-img.oss-cn-chengdu.aliyuncs.com/organizer/bg-dawn.jpg')"></div>
-        <div class="desk-shade"></div>
-        <div class="zones" id="zones" aria-label="桌面分区演示"></div>
-        <div class="desk-toast" id="deskToast"></div>
-        <div class="desk-taskbar">
-          <div class="tb-center">
-            <span class="tb-ico"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="8" rx="1"/><rect x="13" y="3" width="8" height="8" rx="1"/><rect x="3" y="13" width="8" height="8" rx="1"/><rect x="13" y="13" width="8" height="8" rx="1"/></svg></span>
-            <span class="tb-ico"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.2-4.2"/></svg></span>
-            <span class="tb-ico"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg></span>
-            <span class="tb-ico active-app"><img src="https://wildcode-img.oss-cn-chengdu.aliyuncs.com/organizer/icon-organizer.png" alt="WildCode 桌面整理"></span>
-          </div>
-          <div class="tb-right">
-            <svg viewBox="0 0 24 24"><path d="M4 9c5-4 11-4 16 0M7 13c3-2.5 7-2.5 10 0M10 17c1.3-1 2.7-1 4 0"/></svg>
-            <svg viewBox="0 0 24 24"><path d="M5 13v-1a7 7 0 0 1 14 0v1M3 15h3v5H4a1 1 0 0 1-1-1zM21 15h-3v5h2a1 1 0 0 0 1-1z"/></svg>
-            <svg viewBox="0 0 24 24"><path d="M4 10v4h3l5 4V6L7 10zM16 9a4 4 0 0 1 0 6"/></svg>
-            <span id="tbClock">21:30</span>
-          </div>
+    <!-- 首屏：真实界面 / 可交互桌面演示 -->
+    <div class="stage-shell reveal" id="deskDemo">
+      <div class="stage-bar">
+        <span class="stage-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+        <span class="stage-title">WildCode 桌面整理 · 主屏</span>
+        <div class="stage-tabs" role="tablist" aria-label="首屏预览方式">
+          <button class="stage-tab on" id="tabReal" type="button" role="tab" aria-selected="true" aria-controls="paneReal" data-stage="real">真实界面</button>
+          <button class="stage-tab" id="tabDemo" type="button" role="tab" aria-selected="false" aria-controls="paneDemo" data-stage="demo">在线试玩</button>
         </div>
       </div>
-
-      <div class="mock-bar">
-        <div class="skin-chips" id="skinChips" role="group" aria-label="切换皮肤"></div>
-        <div class="mock-actions">
-          <button class="mini-btn" id="organizeBtn" type="button">
-            <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h10M4 18h6"/></svg>
-            一键整理
-          </button>
-          <button class="mini-btn" id="wallBtn" type="button">
-            <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="M21 16l-5-5-6 6"/></svg>
-            换壁纸 · 晨雾山湖
-          </button>
+      <div class="stage-body">
+        <div class="stage-pane real-pane on" id="paneReal" role="tabpanel" aria-labelledby="tabReal">
+          <figure class="real-shot">
+            <img src="https://wildcode-img.oss-cn-chengdu.aliyuncs.com/organizer/app-real.jpg" width="1920" height="1080" fetchpriority="high" decoding="async" alt="WildCode 桌面整理真实界面：晨雾山湖壁纸上排列着程序、文件夹、文档、系统、影音、压缩包和其他半透明分区，程序、文档等分区里是演示文件图标">
+            <figcaption class="real-cap"><span><b>真实软件界面渲染</b> · 演示文件图标</span><span>1920 × 1080 · 曜石皮肤</span></figcaption>
+          </figure>
+        </div>
+        <div class="stage-pane demo-pane" id="paneDemo" role="tabpanel" aria-labelledby="tabDemo" hidden>
+          <div class="desk" id="desk">
+            <div class="desk-bg" id="deskBg" style="background-image:url('https://wildcode-img.oss-cn-chengdu.aliyuncs.com/organizer/bg-dawn.jpg')"></div>
+            <div class="desk-shade"></div>
+            <div class="zones" id="zones" aria-label="桌面分区演示"></div>
+            <div class="desk-toast" id="deskToast"></div>
+            <div class="desk-taskbar">
+              <div class="tb-center">
+                <span class="tb-ico"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="8" rx="1"/><rect x="13" y="3" width="8" height="8" rx="1"/><rect x="3" y="13" width="8" height="8" rx="1"/><rect x="13" y="13" width="8" height="8" rx="1"/></svg></span>
+                <span class="tb-ico"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.2-4.2"/></svg></span>
+                <span class="tb-ico"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg></span>
+                <span class="tb-ico active-app"><img src="https://wildcode-img.oss-cn-chengdu.aliyuncs.com/organizer/icon-organizer.png" alt="WildCode 桌面整理"></span>
+              </div>
+              <div class="tb-right">
+                <svg viewBox="0 0 24 24"><path d="M4 9c5-4 11-4 16 0M7 13c3-2.5 7-2.5 10 0M10 17c1.3-1 2.7-1 4 0"/></svg>
+                <svg viewBox="0 0 24 24"><path d="M5 13v-1a7 7 0 0 1 14 0v1M3 15h3v5H4a1 1 0 0 1-1-1zM21 15h-3v5h2a1 1 0 0 0 1-1z"/></svg>
+                <svg viewBox="0 0 24 24"><path d="M4 10v4h3l5 4V6L7 10zM16 9a4 4 0 0 1 0 6"/></svg>
+                <span id="tbClock">21:30</span>
+              </div>
+            </div>
+          </div>
+          <div class="mock-bar">
+            <div class="skin-chips" id="skinChips" role="group" aria-label="切换皮肤"></div>
+            <div class="mock-actions">
+              <button class="mini-btn" id="organizeBtn" type="button">
+                <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h10M4 18h6"/></svg>
+                一键整理
+              </button>
+              <button class="mini-btn" id="wallBtn" type="button">
+                <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="M21 16l-5-5-6 6"/></svg>
+                换壁纸 · 晨雾山湖
+              </button>
+            </div>
+          </div>
+          <p class="desk-hint">拖动任意图标到别的分区会记为手动指派 · 点标题栏按钮折叠 / 锁定 / 搜索 / 排序</p>
         </div>
       </div>
-      <p class="desk-hint">拖动任意图标到别的分区会记为手动指派 · 点标题栏按钮折叠 / 锁定 / 搜索 / 排序 · 画面为网页实时演示</p>
     </div>
   </div>
 </header>
@@ -630,6 +769,44 @@ footer{position:relative;z-index:2;border-top:1px solid var(--line-soft);padding
         </ul>
       </div>
     </div>
+
+    <!-- 可逆性：关掉整理 / 系统图标恢复 -->
+    <div class="revert reveal" id="revertDemo">
+      <div class="rev-copy">
+        <span class="sec-tag">可逆性演示</span>
+        <h3>关掉整理，系统桌面原样回来</h3>
+        <p>它不搬家，也不接管文件：整理开着时只是把系统图标列表藏起来，在桌面层盖一张分区面板。关掉整理、退出程序或卸载之后，系统图标和文件都在原位。</p>
+        <div class="rev-toggle" role="group" aria-label="切换整理开关">
+          <button type="button" class="on" data-revert="on" aria-pressed="true">整理开启</button>
+          <button type="button" data-revert="off" aria-pressed="false">关掉整理</button>
+        </div>
+        <p class="rev-status" id="revStatus" aria-live="polite">系统图标已隐藏，分区面板接管显示 · <b>0 个文件被移动</b></p>
+      </div>
+      <div class="rev-stage" aria-label="桌面整理开关示意">
+        <div class="rv-bg" style="background-image:url('https://wildcode-img.oss-cn-chengdu.aliyuncs.com/organizer/bg-dusk.jpg')"></div>
+        <div class="rv-native" id="rvNative" aria-hidden="true"></div>
+        <div class="rv-overlay" aria-hidden="true">
+          <div class="rv-zone">
+            <div class="rv-zh"><i></i>程序<span>3 项</span></div>
+            <div class="rv-items">
+              <div class="rv-item"><span class="ic" style="background:linear-gradient(145deg,#4D8EF7,#2F66D0)"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M4 12h16M12 4c2.6 3 2.6 13 0 16M12 4c-2.6 3-2.6 13 0 16"/></svg></span>浏览器</div>
+              <div class="rv-item"><span class="ic" style="background:linear-gradient(145deg,#445066,#262F3F)"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M9 9v11"/></svg></span>终端</div>
+              <div class="rv-item"><span class="ic" style="background:linear-gradient(145deg,#5E9AD6,#3970AF)"><svg viewBox="0 0 24 24"><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4M10 12h6M10 16h4"/></svg></span>记事本</div>
+            </div>
+          </div>
+          <div class="rv-zone">
+            <div class="rv-zh"><i></i>文档<span>3 项</span></div>
+            <div class="rv-items">
+              <div class="rv-item"><span class="ic" style="background:linear-gradient(145deg,#4D8FE0,#2E65B5)"><svg viewBox="0 0 24 24"><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4M9 12h6M9 16h4"/></svg></span>周报.docx</div>
+              <div class="rv-item"><span class="ic" style="background:linear-gradient(145deg,#E05B5B,#B43737)"><svg viewBox="0 0 24 24"><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4"/><path d="M9.5 15.5c1.5-.5 4-2 4.5-3.2.3-.8-.7-1-1 .2-.2 1 .4 3.2 1.4 4.2"/></svg></span>方案.pdf</div>
+              <div class="rv-item"><span class="ic" style="background:linear-gradient(145deg,#4E9E73,#2E744F)"><svg viewBox="0 0 24 24"><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4M9 12h6M9 16h4"/></svg></span>预算表.xlsx</div>
+            </div>
+          </div>
+        </div>
+        <span class="rv-badge" id="revBadge">整理层 · 运行中</span>
+      </div>
+    </div>
+
     <p class="safe-note reveal" style="text-align:center">目前只铺主屏，分区位置按主屏可用区域（扣掉任务栏）计算。若同时开了动态壁纸或其他桌面整理层，可能需要在那个软件里关掉它自己的桌面层，避免 z 序互相遮挡。</p>
   </div>
 </section>
@@ -642,9 +819,9 @@ footer{position:relative;z-index:2;border-top:1px solid var(--line-soft);padding
         <img class="dl-icon" src="https://wildcode-img.oss-cn-chengdu.aliyuncs.com/organizer/icon-organizer.png" alt="WildCode 桌面整理图标">
         <div>
           <h2>下载 WildCode 桌面整理</h2>
-          <p>当前版本 v1.0.0.0，支持 Windows 10 / 11（x64）。安装版和便携版功能一致：安装版带开始菜单、可选桌面图标和卸载项，便携版单个 exe 双击即用。</p>
+          <p>当前版本 v1.0.1.1，支持 Windows 10 / 11（x64）。安装版和便携版功能一致：安装版带开始菜单、可选桌面图标和卸载项，便携版单个 exe 双击即用。</p>
           <div class="dl-meta">
-            <span class="chip tone">v1.0.0.0</span>
+            <span class="chip tone">v1.0.1.1</span>
             <span class="chip">安装包 32.6 MB</span>
             <span class="chip">便携版 46.9 MB</span>
             <span class="chip">内置自动更新</span>
@@ -653,11 +830,11 @@ footer{position:relative;z-index:2;border-top:1px solid var(--line-soft);padding
         </div>
       </div>
       <div class="dl-right">
-        <a class="dl-btn primary" href="https://github.com/KBrown102/wildcode-desktop-organizer/releases/download/v1.0.0.0/WildCode-Desktop-Organizer-Setup-1.0.0.0.exe" target="_blank" rel="noopener">
+        <a class="dl-btn primary" href="https://github.com/KBrown102/wildcode-desktop-organizer/releases/download/v1.0.1.1/WildCode-Desktop-Organizer-Setup-1.0.1.1.exe" target="_blank" rel="noopener">
           <svg viewBox="0 0 24 24"><path d="M12 3v12m0 0l-4.5-4.5M12 15l4.5-4.5M4 20h16"/></svg>
           <span><b>下载安装版（推荐）</b><small>Inno Setup 安装向导 · 免 UAC · 带卸载项</small></span>
         </a>
-        <a class="dl-btn secondary" href="https://github.com/KBrown102/wildcode-desktop-organizer/releases/download/v1.0.0.0/WildCode-DesktopOrganizer-1.0.0.0-portable.exe" target="_blank" rel="noopener">
+        <a class="dl-btn secondary" href="https://github.com/KBrown102/wildcode-desktop-organizer/releases/download/v1.0.1.1/WildCode-DesktopOrganizer-1.0.1.1-portable.exe" target="_blank" rel="noopener">
           <svg viewBox="0 0 24 24"><path d="M5 5h14v14H5zM9 9h6v6H9z"/></svg>
           <span><b>下载便携版</b><small>单个 exe，免安装，配置存在 %APPDATA%\WildCodeDesktopOrganizer</small></span>
         </a>
@@ -667,8 +844,40 @@ footer{position:relative;z-index:2;border-top:1px solid var(--line-soft);padding
   </div>
 </section>
 
+<!-- ===== 最近更新 ===== -->
+<section class="section" id="updates" style="padding-top:30px;padding-bottom:64px">
+  <div class="wrap">
+    <div class="sec-head center reveal">
+      <span class="sec-tag">CHANGELOG</span>
+      <h2>最近在修什么</h2>
+      <p>下面的记录来自真实 Release，不挑好听的写。</p>
+    </div>
+    <div class="updates reveal">
+      <article class="upd">
+        <div class="upd-top"><span class="upd-tag">v1.0.1.1</span><time datetime="2026-12-25">2026-12-25</time></div>
+        <h3>便携版自动更新后重启失败</h3>
+        <p>清掉替换脚本继承的旧解包目录变量，新版本能自己解包启动；升到这一版后，后续更新会正常自动重启。</p>
+        <a href="https://github.com/KBrown102/wildcode-desktop-organizer/releases/tag/v1.0.1.1" target="_blank" rel="noopener">查看这次发布 →</a>
+      </article>
+      <article class="upd">
+        <div class="upd-top"><span class="upd-tag">v1.0.1.0</span><time datetime="2026-12-25">2026-12-25</time></div>
+        <h3>分区右键恢复系统原版菜单</h3>
+        <p>打开、打开方式、发送到、剪切 / 复制 / 删除、属性等交给 Windows 自己提供；分区内鼠标指针恢复系统默认箭头，拖动和缩放照常。</p>
+        <a href="https://github.com/KBrown102/wildcode-desktop-organizer/releases/tag/v1.0.1.0" target="_blank" rel="noopener">查看这次发布 →</a>
+      </article>
+      <article class="upd">
+        <div class="upd-top"><span class="upd-tag">v1.0.0.0</span><time datetime="2026-12-24">2026-12-24</time></div>
+        <h3>首个正式版发布</h3>
+        <p>8 个默认分区、9 套免费皮肤、一键整理、托盘常驻和自动更新，安装版与便携版同时提供。</p>
+        <a href="https://github.com/KBrown102/wildcode-desktop-organizer/releases/tag/v1.0.0.0" target="_blank" rel="noopener">查看这次发布 →</a>
+      </article>
+    </div>
+    <p class="upd-more reveal">每个版本的安装包、更新说明和 SHA256 都在 <a href="https://github.com/KBrown102/wildcode-desktop-organizer/releases" target="_blank" rel="noopener">GitHub Releases</a> 里。</p>
+  </div>
+</section>
+
 <!-- ===== FAQ ===== -->
-<section class="section" id="faq" style="padding-top:30px">
+<section class="section" id="faq" style="padding-top:30px;padding-bottom:44px">
   <div class="wrap">
     <div class="sec-head center reveal">
       <span class="sec-tag">FAQ</span>
@@ -707,6 +916,28 @@ footer{position:relative;z-index:2;border-top:1px solid var(--line-soft);padding
   </div>
 </section>
 
+<!-- ===== 结尾 CTA ===== -->
+<section class="end-cta" id="start">
+  <div class="wrap">
+    <div class="end-box reveal">
+      <h2>开始使用 WildCode 桌面整理</h2>
+      <p>Windows 10 / 11 x64 · 安装版 32.6 MB · 便携版 46.9 MB · 不需要账号，也不移动任何桌面文件。</p>
+      <div class="end-cta-row">
+        <a class="btn btn-primary" href="https://github.com/KBrown102/wildcode-desktop-organizer/releases/download/v1.0.1.1/WildCode-Desktop-Organizer-Setup-1.0.1.1.exe" target="_blank" rel="noopener">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0l-4.5-4.5M12 15l4.5-4.5M4 20h16"/></svg>
+          下载安装版 v1.0.1.1
+        </a>
+        <a class="btn btn-ghost" href="https://github.com/KBrown102/wildcode-desktop-organizer/releases/download/v1.0.1.1/WildCode-DesktopOrganizer-1.0.1.1-portable.exe" target="_blank" rel="noopener">下载便携版</a>
+      </div>
+      <div class="end-links">
+        <a href="#updates">查看更新记录</a>
+        <a href="https://github.com/KBrown102/wildcode-desktop-organizer" target="_blank" rel="noopener">GitHub 仓库</a>
+        <a href="https://github.com/KBrown102/wildcode-desktop-organizer/issues" target="_blank" rel="noopener">问题反馈</a>
+      </div>
+    </div>
+  </div>
+</section>
+
 <!-- ===== 页脚 ===== -->
 <footer>
   <div class="wrap">
@@ -719,13 +950,38 @@ footer{position:relative;z-index:2;border-top:1px solid var(--line-soft);padding
         <a href="https://github.com/KBrown102/wildcode-desktop-organizer" target="_blank" rel="noopener">GitHub 仓库</a>
         <a href="https://github.com/KBrown102/wildcode-desktop-organizer/releases" target="_blank" rel="noopener">更新日志</a>
         <a href="https://github.com/KBrown102/wildcode-desktop-organizer/issues" target="_blank" rel="noopener">问题反馈</a>
-        <a href="https://wallpaper.wildcode.cn" target="_blank" rel="noopener">同系列：WildCode Wallpaper</a>
-        <a href="https://toolbox.wildcode.cn" target="_blank" rel="noopener">同系列：WildCode 工具箱</a>
+        <a href="https://wildcode.cn" target="_blank" rel="noopener">wildcode.cn</a>
       </div>
-      <div class="foot-bottom">
-        <span>© 2026 WildCode 野码 · WildCode 桌面整理 v1.0.0.0</span>
-        <span>PolyForm Noncommercial 1.0.0 · 本页为产品介绍，界面演示仅供参考</span>
+    </div>
+
+    <div class="foot-series">
+      <div class="series-head">
+        <span>WILDCODE 同系列</span>
+        <a href="https://wildcode.cn" target="_blank" rel="noopener">全部作品与更新 →</a>
       </div>
+      <div class="series-grid">
+        <a class="series-card" href="https://wallpaper.wildcode.cn" target="_blank" rel="noopener">
+          <img src="https://wildcode-img.oss-cn-chengdu.aliyuncs.com/wallpaper/icon-wallpaper.png" alt="">
+          <span class="series-text"><b>WildCode Wallpaper</b><small>桌面壁纸与主题工具</small></span>
+        </a>
+        <a class="series-card" href="https://toolbox.wildcode.cn" target="_blank" rel="noopener">
+          <img src="https://wildcode-img.oss-cn-chengdu.aliyuncs.com/toolbox/icon-toolbox.png" alt="">
+          <span class="series-text"><b>WildCode 工具箱</b><small>桌面小工具集合</small></span>
+        </a>
+        <a class="series-card current" href="https://organizer.wildcode.cn" aria-current="page">
+          <img src="https://wildcode-img.oss-cn-chengdu.aliyuncs.com/organizer/icon-organizer.png" alt="">
+          <span class="series-text"><b>WildCode 桌面整理 <em>当前页</em></b><small>把桌面图标收进半透明分区</small></span>
+        </a>
+        <a class="series-card more" href="https://wildcode.cn" target="_blank" rel="noopener">
+          <span class="series-more-ico" aria-hidden="true">+</span>
+          <span class="series-text"><b>更多 WildCode 作品</b><small>都收在 wildcode.cn</small></span>
+        </a>
+      </div>
+    </div>
+
+    <div class="foot-bottom">
+      <span>© 2026 WildCode 野码 · WildCode 桌面整理 v1.0.1.1</span>
+      <span>PolyForm Noncommercial 1.0.0 · 本页为产品介绍，界面演示仅供参考</span>
     </div>
   </div>
 </footer>
@@ -744,6 +1000,26 @@ footer{position:relative;z-index:2;border-top:1px solid var(--line-soft);padding
   var burger = $('#navBurger'), links = $('#navLinks');
   burger.addEventListener('click', function(){ links.classList.toggle('open'); });
   $$('#navLinks a').forEach(function(a){ a.addEventListener('click', function(){ links.classList.remove('open'); }); });
+
+  /* ---------- 首屏：真实界面 / 在线试玩 ---------- */
+  var stageTabs = $$('.stage-tab'), paneReal = $('#paneReal'), paneDemo = $('#paneDemo');
+  function setStage(mode){
+    var showDemo = mode === 'demo';
+    stageTabs.forEach(function(t){
+      var on = t.dataset.stage === mode;
+      t.classList.toggle('on', on);
+      t.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    paneReal.classList.toggle('on', !showDemo);
+    paneReal.hidden = showDemo;
+    paneDemo.classList.toggle('on', showDemo);
+    paneDemo.hidden = !showDemo;
+  }
+  stageTabs.forEach(function(t){ t.addEventListener('click', function(){ setStage(t.dataset.stage); }); });
+  $$('a[href="#deskDemo"]').forEach(function(a){
+    a.addEventListener('click', function(){ setStage('demo'); });
+  });
+  if(location.hash === '#deskDemo'){ setStage('demo'); }
 
   /* ---------- 出现动画 ---------- */
   if('IntersectionObserver' in window){
@@ -781,6 +1057,40 @@ footer{position:relative;z-index:2;border-top:1px solid var(--line-soft);padding
   function svgIcon(name, cls){
     return '<svg viewBox="0 0 24 24"' + (cls ? ' class="' + cls + '"' : '') + ' aria-hidden="true">' + (ICON_SVG[name] || ICON_SVG.other) + '</svg>';
   }
+
+  /* ---------- 可逆性演示：关掉整理恢复系统图标 ---------- */
+  var RV_ITEMS = [
+    {n:'此电脑', i:'pc', c:['#5E9AD6','#3970AF']},
+    {n:'回收站', i:'trash', c:['#6E7E94','#4A5768']},
+    {n:'浏览器', i:'globe', c:['#4D8EF7','#2F66D0']},
+    {n:'项目资料', i:'folder', c:['#F3B95B','#D18B27']},
+    {n:'周报.docx', i:'doc', c:['#4D8FE0','#2E65B5']},
+    {n:'方案.pdf', i:'pdf', c:['#E05B5B','#B43737']},
+    {n:'封面.png', i:'image', c:['#8B7CF0','#6250C9']},
+    {n:'素材.zip', i:'zip', c:['#C99A4A','#9B6F26']}
+  ];
+  $('#rvNative').innerHTML = RV_ITEMS.map(function(it, idx){
+    return '<div class="rv-ni" style="transition-delay:' + (idx * 35) + 'ms">' +
+      '<span class="ic" style="background:linear-gradient(145deg,' + it.c[0] + ',' + it.c[1] + ')">' + svgIcon(it.i) + '</span>' + it.n + '</div>';
+  }).join('');
+  var revertEl = $('#revertDemo'), revStatus = $('#revStatus'), revBadge = $('#revBadge');
+  var revBtns = $$('.rev-toggle button');
+  function setRevert(on){
+    revertEl.classList.toggle('off', !on);
+    revBtns.forEach(function(b){
+      var active = (b.dataset.revert === 'on') === on;
+      b.classList.toggle('on', active);
+      b.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+    revBadge.textContent = on ? '整理层 · 运行中' : '系统桌面 · 原样';
+    revStatus.classList.toggle('off', !on);
+    revStatus.innerHTML = on
+      ? '系统图标已隐藏，分区面板接管显示 · <b>0 个文件被移动</b>'
+      : '系统图标原样恢复，分区面板退出 · <b>桌面文件一个没动</b>';
+  }
+  revBtns.forEach(function(b){
+    b.addEventListener('click', function(){ setRevert(b.dataset.revert === 'on'); });
+  });
 
   /* ---------- 皮肤 ---------- */
   var SKINS = {
