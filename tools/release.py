@@ -40,6 +40,7 @@ for _path in (ROOT, TOOLS):
 USER_AGENT = "WildCode-DesktopOrganizer-Releaser"
 CHUNK = 1024 * 1024
 REPO_DESCRIPTION = "WildCode 桌面整理：免费的 Windows 桌面图标分区收纳工具，不收费、不登录、无广告"
+SITE_URL = "https://organizer.wildcode.cn"
 
 
 # ---------------------------------------------------------------- 基础
@@ -143,7 +144,7 @@ def ensure_repo(repo, token):
         if (info.get("description") or "") != REPO_DESCRIPTION:
             try:
                 api("PATCH", "https://api.github.com/repos/%s" % repo, token=token, timeout=20,
-                    body={"description": REPO_DESCRIPTION, "homepage": "https://github.com/%s" % repo})
+                    body={"description": REPO_DESCRIPTION, "homepage": SITE_URL})
                 print("[仓库] 已更新简介")
             except GitHubError as exc:
                 print("[仓库] 简介更新失败（不影响发布）：%s" % exc)
@@ -156,7 +157,7 @@ def ensure_repo(repo, token):
     created = api("POST", "https://api.github.com/user/repos", token=token, body={
         "name": name,
         "description": REPO_DESCRIPTION,
-        "homepage": "https://github.com/%s" % repo,
+        "homepage": SITE_URL,
         "private": False,
         "has_issues": False,
         "has_wiki": False,

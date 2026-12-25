@@ -4,6 +4,10 @@ Windows 桌面图标分区整理工具：把系统桌面图标藏起来，改在
 
 纯本地 Python（PySide6）+ Win32 原生调用，不登录、无广告、没有会员、不收费；除了检查更新和下载升级包会访问 GitHub，不主动联网。界面和交互按自己想要的用法设计，代码自己写，没有照搬其他桌面整理软件。当前版本 **v1.0.0.0**。开源协议 **PolyForm Noncommercial 1.0.0**：可以自由使用和修改，不可商用，详见下方[开源协议](#开源协议)。
 
+## 官网
+
+产品官网：<https://organizer.wildcode.cn>（源码在 `site/`，推 `main` 自动经 GitHub Pages 发布，部署流程见 `.github/workflows/deploy-site.yml`）。官网里的图标和演示背景图存在阿里云 OSS `wildcode-img` 的 `organizer/` 前缀下。
+
 ## 同类的收费点，这里怎么做
 
 | 其他桌面整理软件的会员权益 | 这里 |
