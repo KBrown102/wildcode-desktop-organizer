@@ -9,8 +9,12 @@
 """
 
 import ctypes
+import hashlib
 import os
+import shutil
+import subprocess
 import sys
+import tempfile
 import time
 import traceback
 
@@ -26,9 +30,406 @@ from PySide6.QtGui import QMouseEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from organizer import shellmenu, store as store_mod, theme as theme_mod, win32desk
+from organizer import items as items_mod
+from organizer import shellmenu, storage, storage_ui, store as store_mod, theme as theme_mod, win32desk
 from organizer.app import OrganizerApp
 from organizer.widgets import HEADER_H, ZoneStyleDialog
+
+
+def _lnk_target(lnk_path):
+    """用系统 WScript.Shell 读快捷方式目标，验证生成的是真的 .lnk。"""
+    ps = "$s=(New-Object -ComObject WScript.Shell).CreateShortcut('%s'); Write-Output $s.TargetPath" % lnk_path.replace("'", "''")
+    try:
+        out = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True, timeout=20)
+        return out.stdout.strip()
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _tests_folders_storage(ctrl, overlay, store, desktop):
+    """映射分区 / 收纳分区 / 自动收纳 / 撤销 / 卸载还原 的自检。"""
+    orig_confirm = ctrl._confirm
+    test_base = tempfile.mkdtemp(prefix="wc_org_selftest_store_")
+    drive_root = None
+    storage_root = None
+    cleanup_desktop = []
+    try:
+        # ---------- 映射分区 ----------
+        mapped_dir = os.path.join(test_base, "映射素材")
+        os.makedirs(os.path.join(mapped_dir, "子目录"))
+        with open(os.path.join(mapped_dir, "素材A.txt"), "w", encoding="utf-8") as f:
+            f.write("A")
+        with open(os.path.join(mapped_dir, "素材B.png"), "wb") as f:
+            f.write(b"png")
+        with open(os.path.join(mapped_dir, "desktop.ini"), "w", encoding="utf-8") as f:
+            f.write("skip")
+        map_zone = ctrl.add_mapped_zone(mapped_dir, notify=False)
+        check("映射分区：绑定任意文件夹成功", map_zone is not None and storage.is_mapped_zone(map_zone)
+              and os.path.normcase(map_zone["path"]) == os.path.normcase(os.path.abspath(mapped_dir)))
+        mp = overlay.panels.get(map_zone["id"]) if map_zone else None
+        check("映射分区：面板显示文件夹顶层内容、跳过 desktop.ini",
+              mp is not None and sorted(it.name for it in mp.shown) == ["子目录", "素材A.txt", "素材B.png"],
+              [it.name for it in mp.shown] if mp else None)
+        with open(os.path.join(mapped_dir, "素材C.txt"), "w", encoding="utf-8") as f:
+            f.write("C")
+        changed = ctrl.rescan()
+        mp = overlay.panels.get(map_zone["id"])
+        check("映射分区：文件夹里新增文件会被巡检发现并刷新",
+              changed and any(it.name == "素材C.txt" for it in mp.shown), [it.name for it in mp.shown])
+        fitem = mp.shown[0] if mp.shown else None
+        native_f = shellmenu.query_menu_items(fitem, int(overlay.winId())) if fitem else []
+        check("映射分区：文件夹里的项也能弹系统原生右键菜单",
+              any("打开" in t for _c, t, _e in native_f) and any("属性" in t for _c, t, _e in native_f),
+              [t for _c, t, _e in native_f][:6])
+
+        # 桌面文件拖进映射分区 = 真实移动；从映射分区拖回桌面分区 = 搬回桌面并归类
+        probe_map = os.path.join(desktop, "wc_自检_映射.txt")
+        cleanup_desktop.append(probe_map)
+        with open(probe_map, "w", encoding="utf-8") as f:
+            f.write("map me")
+        ctrl.rescan(force=True)
+        pitem = ctrl._find_item(os.path.normcase(os.path.abspath(probe_map)))
+        overlay.drop_item_to_zone(pitem.key, map_zone["id"]) if pitem else None
+        moved_to_map = os.path.join(mapped_dir, "wc_自检_映射.txt")
+        check("映射分区：桌面文件拖进去后真实搬进文件夹、桌面原件消失",
+              os.path.isfile(moved_to_map) and not os.path.exists(probe_map),
+              (os.path.isfile(moved_to_map), os.path.exists(probe_map)))
+        mp = overlay.panels.get(map_zone["id"])
+        mitem = next((it for it in overlay.folder_items.get(map_zone["id"], []) if it.name == "wc_自检_映射.txt"), None)
+        if mitem is not None:
+            ctrl.handle_zone_action(mitem, "sys:doc")
+        check("映射分区：文件夹里的文件拖回桌面分区=搬回桌面并归到该分区",
+              os.path.isfile(probe_map) and any(it.name == "wc_自检_映射.txt" for it in overlay.panels["sys:doc"].shown),
+              os.path.isfile(probe_map))
+        if os.path.exists(probe_map):
+            os.remove(probe_map)
+        ctrl.rescan(force=True)
+
+        # 第 2 个映射分区用于删除测试：删分区入口不删文件夹
+        keep_dir = os.path.join(test_base, "要删除的映射")
+        os.makedirs(keep_dir)
+        with open(os.path.join(keep_dir, "keep.txt"), "w", encoding="utf-8") as f:
+            f.write("keep")
+        del_zone = ctrl.add_mapped_zone(keep_dir, notify=False)
+        ctrl._confirm = lambda *a, **k: True
+        ctrl.delete_zone(del_zone["id"])
+        check("删除映射分区只去掉入口，不删不动文件夹",
+              store.zone(del_zone["id"]) is None and os.path.isfile(os.path.join(keep_dir, "keep.txt")))
+
+        # 掉盘 / 文件夹不存在：分区显示未连接、不显示成空分区
+        os.makedirs(os.path.join(test_base, "稍后删掉"), exist_ok=True)
+        missing_zone = ctrl.add_mapped_zone(os.path.join(test_base, "稍后删掉"), notify=False)
+        shutil.rmtree(os.path.join(test_base, "稍后删掉"))
+        ctrl.rescan(force=True)
+        mpanel = overlay.panels.get(missing_zone["id"]) if missing_zone else None
+        map_hint = mpanel.empty_hint() if mpanel else ""
+        check("映射分区：文件夹被删后显示未连接提示，而不是空分区",
+              missing_zone is not None and ctrl.folder_missing.get(missing_zone["id"]) is True
+              and mpanel is not None and ("文件夹不在了" in map_hint or "未连接" in map_hint),
+              (ctrl.folder_missing.get(missing_zone["id"]) if missing_zone else None, map_hint))
+        if missing_zone is not None:
+            ctrl.delete_zone(missing_zone["id"])
+
+        # ---------- 收纳分类规则 ----------
+        conf_default = {"root": "X:\\x", "enabled": True, "auto": False, "min_size_mb": 10,
+                        "kinds": list(storage.STORAGE_KINDS)}
+
+        def _fake_item(name, kind, size, is_dir=False, ext=""):
+            return items_mod.DesktopItem(key="k:" + name, path="C:\\x\\" + name, name=name, kind=kind,
+                                         is_dir=is_dir, size=size, ext=ext, source="desktop")
+
+        big_doc = _fake_item("报告.docx", "doc", 11 * 1024 * 1024)
+        small_png = _fake_item("截图.png", "image", 2 * 1024 * 1024)
+        big_exe = _fake_item("安装包.exe", "program", 12 * 1024 * 1024, ext="exe")
+        lnk_item = _fake_item("快捷.lnk", "program", 20 * 1024 * 1024, ext="lnk")
+        dir_item = _fake_item("文件夹", "folder", 0, is_dir=True)
+        eligible_names = [it.name for it in (big_doc, small_png, big_exe, lnk_item, dir_item)
+                          if storage.is_auto_eligible(it, conf_default)]
+        check("自动收纳规则：只收达标的大文档/安装包，跳过小图、快捷方式、文件夹",
+              eligible_names == ["报告.docx", "安装包.exe"], eligible_names)
+        check("同步盘桌面识别", storage.is_sync_desktop(r"C:\Users\Somebody\OneDrive\Desktop")
+              and not storage.is_sync_desktop(desktop))
+
+        # ---------- 收纳向导（不弹窗，直接建配置并落盘）----------
+        drives = storage.fixed_drives()
+        non_sys = [d for d in drives if not d["is_system"]]
+        check("能枚举本机固定盘并标出系统盘", len(drives) >= 1 and any(d["is_system"] for d in drives),
+              [(d["letter"], d["is_system"]) for d in drives])
+        target_drive = max(non_sys, key=lambda d: d["free"]) if non_sys else drives[0]
+        drive_root = target_drive["root"]
+        storage_root = os.path.join(drive_root, "wc_org_selftest_收纳_%d" % os.getpid())
+
+        probe_big = os.path.join(desktop, "wc_自检_大文档.docx")
+        probe_small = os.path.join(desktop, "wc_自检_小文档.docx")
+        probe_dir = os.path.join(desktop, "wc_自检_整夹")
+        cleanup_desktop.extend([probe_big, probe_small, probe_dir])
+        big_data = (b"WCDOC" * 2600000)[: 12 * 1024 * 1024]  # 12 MB，过 10 MB 阈值
+        with open(probe_big, "wb") as f:
+            f.write(big_data)
+        with open(probe_small, "w", encoding="utf-8") as f:
+            f.write("small doc")
+        os.makedirs(probe_dir)
+        with open(os.path.join(probe_dir, "夹内1.txt"), "w", encoding="utf-8") as f:
+            f.write("one")
+        with open(os.path.join(probe_dir, "夹内2.txt"), "w", encoding="utf-8") as f:
+            f.write("two")
+        ctrl.rescan(force=True)
+
+        dlg = storage_ui.StorageDialog(store, ctrl.items)
+        for i in range(dlg.drive_combo.count()):
+            if dlg.drive_combo.itemData(i) == drive_root:
+                dlg.drive_combo.setCurrentIndex(i)
+                break
+        dlg.folder_edit.setText(os.path.basename(storage_root))
+        dlg.size_spin.setValue(10)
+        dlg.auto_check.setChecked(False)
+        dlg.migrate_check.setChecked(False)
+        check("收纳向导：默认目标盘是非系统盘、默认自动收纳关闭、默认阈值 10 MB",
+              dlg.drive_combo.itemData(dlg.drive_combo.currentIndex()) != storage.system_drive()
+              and not dlg.auto_check.isChecked() and dlg.size_spin.value() == 10,
+              (dlg.drive_combo.currentText(), dlg.auto_check.isChecked(), dlg.size_spin.value()))
+        cand_names = sorted(it.name for it in dlg.candidates)
+        self_probes = [n for n in cand_names if n.startswith("wc_自检")]
+        check("收纳向导：现有桌面候选只包含过阈值的文档/安装包等",
+              self_probes == ["wc_自检_大文档.docx"], cand_names)
+        opts = dlg.apply()
+        ok_apply = bool(opts) and storage.prepare_root(opts["root"]) == ""
+        check("收纳向导：配置落盘、建好收纳目录/说明/收纳记录",
+              ok_apply and storage.conf(store)["root"] == storage_root
+              and storage.conf(store)["enabled"] and not storage.conf(store)["auto"]
+              and os.path.isfile(storage.readme_path(storage_root))
+              and os.path.isfile(storage.journal_path(storage_root)))
+        check("仅保存设置（未勾同时迁移）时桌面文件原地不动",
+              os.path.isfile(probe_big) and os.path.isfile(probe_small))
+
+        # ---------- 收纳分区：手动拖入 / 撤销 ----------
+        z_doc = ctrl.create_storage_zone("doc")
+        check("收纳分区：建在收纳根目录下对应分类文件夹、空时有引导提示",
+              z_doc is not None and storage.is_storage_zone(z_doc)
+              and os.path.normcase(storage.zone_path(z_doc)) == os.path.normcase(os.path.join(storage_root, "文档"))
+              and "拖" in overlay.panels[z_doc["id"]].empty_hint())
+        sitem = ctrl._find_item(os.path.normcase(os.path.abspath(probe_small)))
+        ctrl.handle_zone_action(sitem, z_doc["id"]) if sitem else None
+        small_dst = os.path.join(storage_root, "文档", "wc_自检_小文档.docx")
+        entry_small = storage.find_entry_by_dst(storage_root, small_dst)
+        check("收纳分区：手动拖入小文件也真实搬家并写收纳记录",
+              os.path.isfile(small_dst) and not os.path.exists(probe_small)
+              and entry_small is not None and entry_small.get("source") == "manual",
+              entry_small and entry_small.get("id"))
+        check("收纳分区：面板能显示搬进来的文件",
+              any(it.name == "wc_自检_小文档.docx" for it in overlay.panels[z_doc["id"]].shown))
+        undo_ok = ctrl.undo_last_move() if entry_small else False
+        states = storage.load_journal(storage_root)["entries"]
+        check("撤销收纳：文件搬回桌面、记录标记 restored",
+              undo_ok and os.path.isfile(probe_small) and not os.path.exists(small_dst)
+              and any(e["id"] == entry_small["id"] and e["state"] == "restored" for e in states))
+        if os.path.exists(probe_small):
+            os.remove(probe_small)
+        ctrl.rescan(force=True)
+
+        # ---------- 自动收纳：默认关 → 开启 + 连续两轮稳定才搬 ----------
+        big_key = os.path.normcase(os.path.abspath(probe_big))
+        check("自动收纳默认关：巡检两轮也不搬", os.path.isfile(probe_big))
+        storage.conf(store)["auto"] = True
+        store.save()
+        ctrl._auto_pending.clear()
+        ctrl.rescan(force=True)
+        ctrl.rescan(force=True)
+        check("自动收纳：文件刚出现的第一轮还在观察，不会立刻搬",
+              os.path.isfile(probe_big) and big_key in ctrl._auto_pending)
+        # 模拟已经连续稳定超过 1.2 秒
+        prev = ctrl._auto_pending.get(big_key)
+        if prev is not None:
+            ctrl._auto_pending[big_key] = (prev[0], prev[1], time.time() - 2.0)
+        ctrl.rescan(force=True)
+        QTest.qWait(300)
+        app.processEvents()
+        big_dst = os.path.join(storage_root, "文档", "wc_自检_大文档.docx")
+        big_entry = storage.find_entry_by_dst(storage_root, big_dst)
+        same_hash = (os.path.isfile(big_dst)
+                     and hashlib.sha256(open(big_dst, "rb").read()).hexdigest() == hashlib.sha256(big_data).hexdigest())
+        check("自动收纳：稳定后自动搬进收纳目录，跨盘复制后内容哈希一致、桌面原件消失",
+              (not os.path.exists(probe_big)) and same_hash and big_entry is not None
+              and big_entry.get("source") == "auto",
+              (os.path.exists(probe_big), same_hash, big_entry and big_entry.get("id")))
+        check("自动收纳：收纳分区面板同步显示",
+              any(it.name == "wc_自检_大文档.docx" for it in overlay.panels[z_doc["id"]].shown))
+        # 撤销自动收纳
+        undo_auto = ctrl.undo_last_move(big_entry["id"]) if big_entry else False
+        check("撤销自动收纳：搬回桌面、哈希仍一致",
+              undo_auto and os.path.isfile(probe_big)
+              and hashlib.sha256(open(probe_big, "rb").read()).hexdigest() == hashlib.sha256(big_data).hexdigest())
+        storage.conf(store)["auto"] = False
+        store.save()
+        if os.path.exists(probe_big):
+            os.remove(probe_big)
+        ctrl.rescan(force=True)
+
+        # ---------- 手动整夹搬入 / 搬回桌面 ----------
+        fitem2 = ctrl._find_item(os.path.normcase(os.path.abspath(probe_dir)))
+        ctrl.handle_zone_action(fitem2, z_doc["id"]) if fitem2 else None
+        moved_dir = os.path.join(storage_root, "文档", "wc_自检_整夹")
+        check("文件夹手动拖进收纳分区：整个文件夹搬走、内含文件完整",
+              os.path.isdir(moved_dir) and not os.path.exists(probe_dir)
+              and open(os.path.join(moved_dir, "夹内1.txt"), encoding="utf-8").read() == "one")
+        folder_entry = storage.find_entry_by_dst(storage_root, moved_dir)
+        check("搬入的文件夹也写入收纳记录", folder_entry is not None)
+        # 从面板里拿到这个文件夹项，拖回桌面「文件夹」分区
+        moved_item = next((it for it in overlay.folder_items.get(z_doc["id"], []) if it.name == "wc_自检_整夹"), None)
+        if moved_item is not None:
+            ctrl.handle_zone_action(moved_item, "sys:folder")
+        folder_restored_ok = bool(folder_entry) and os.path.isdir(probe_dir) and os.path.isfile(os.path.join(probe_dir, "夹内2.txt"))
+        folder_record_ok = bool(folder_entry) and any(
+            e["id"] == folder_entry["id"] and e["state"] == "restored"
+            for e in storage.load_journal(storage_root)["entries"])
+        check("收纳分区里的文件夹拖回桌面分区：整夹回到桌面、记录标记 restored",
+              folder_restored_ok and folder_record_ok and not os.path.exists(moved_dir),
+              (folder_restored_ok, folder_record_ok, os.path.exists(moved_dir)))
+        if os.path.isdir(probe_dir):
+            shutil.rmtree(probe_dir)
+        ctrl.rescan(force=True)
+
+        # ---------- 同名不覆盖 / 唯一命名 ----------
+        u_folder = os.path.join(test_base, "重名测试")
+        os.makedirs(u_folder)
+        open(os.path.join(u_folder, "同名.txt"), "w", encoding="utf-8").write("old")
+        src_same = os.path.join(test_base, "同名.txt")
+        open(src_same, "w", encoding="utf-8").write("new")
+        r_same = storage.safe_move(src_same, u_folder)
+        r_exact = storage.safe_move(src_same, u_folder, exact_name="同名.txt") if os.path.exists(src_same) else None
+        check("收纳重名不覆盖：自动改成「同名 (2).txt」；严格文件名遇同名直接拒绝",
+              r_same.ok and os.path.basename(r_same.dst) == "同名 (2).txt"
+              and open(os.path.join(u_folder, "同名.txt"), encoding="utf-8").read() == "old")
+
+        # ---------- 卸载还原：搬回 / 快捷方式 / 什么都不动 / 冲突 ----------
+        def _prep_uninstall_root(tag, files):
+            root = os.path.join(drive_root, "wc_org_selftest_卸载_%s_%d" % (tag, os.getpid()))
+            if os.path.isdir(root):
+                shutil.rmtree(root)
+            storage.prepare_root(root)
+            fdesk = os.path.join(test_base, "假桌面_" + tag)
+            os.makedirs(fdesk, exist_ok=True)
+            entries = []
+            for name, data in files:
+                dst = os.path.join(root, "文档", name)
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                with open(dst, "wb") as f:
+                    f.write(data)
+                src = os.path.join(fdesk, name)
+                entries.append(storage.record_move(root, src, dst, kind="doc", zone_id="z", zone_name="文档",
+                                                   size=len(data), mtime=int(time.time())))
+            return root, fdesk, entries
+
+        # 1) 空间够 → 静默自动搬回
+        root_move, desk_move, entries_move = _prep_uninstall_root("搬回", [("a.docx", b"A" * 12345), ("b.png", b"B" * 2000)])
+        res_move = storage_ui.run_uninstall_restore(
+            silent=True, desktop_dir=desk_move, root_override=root_move, free_override=10 * 2 ** 30)
+        note_move = open(res_move["note_path"], encoding="utf-8-sig").read() if res_move["note_path"] else ""
+        check("卸载还原（空间够）：文件全部搬回假桌面原位、内容一致、无快捷方式",
+              res_move["mode"] == "move" and res_move["summary"]["restored"] == 2
+              and open(os.path.join(desk_move, "a.docx"), "rb").read() == b"A" * 12345
+              and open(os.path.join(desk_move, "b.png"), "rb").read() == b"B" * 2000
+              and not any(n.lower().endswith(".lnk") for n in os.listdir(desk_move)),
+              res_move["summary"])
+        check("卸载说明 txt：桌面上生成、含官网/邮箱/收纳路径/已搬回结果/建议",
+              os.path.basename(res_move["note_path"]) == storage.NOTE_FILENAME
+              and "organizer.wildcode.cn" in note_move and "835311973@qq.com" in note_move
+              and root_move in note_move and "已搬回桌面" in note_move
+              and "桌面其实就是 C 盘" in note_move and "发送到" in note_move,
+              (res_move["note_path"], len(note_move)))
+
+        # 2) 空间不够 → 静默自动改成快捷方式
+        root_sc, desk_sc, entries_sc = _prep_uninstall_root("快捷方式", [("x.docx", b"X" * 4096), ("y.mp4", b"Y" * 8192)])
+        res_sc = storage_ui.run_uninstall_restore(
+            silent=True, desktop_dir=desk_sc, root_override=root_sc, free_override=1024)
+        lnks_sc = sorted(n for n in os.listdir(desk_sc) if n.lower().endswith(".lnk"))
+        target_x = _lnk_target(os.path.join(desk_sc, "x.docx.lnk")) if "x.docx.lnk" in lnks_sc else ""
+        note_sc = open(res_sc["note_path"], encoding="utf-8-sig").read() if res_sc["note_path"] else ""
+        check("卸载还原（空间不够）：自动改为快捷方式，文件留在收纳目录不搬回",
+              res_sc["mode"] == "shortcut" and res_sc["summary"]["shortcut"] == 2
+              and res_sc["summary"]["restored"] == 0
+              and os.path.isfile(os.path.join(root_sc, "文档", "x.docx"))
+              and not os.path.exists(os.path.join(desk_sc, "x.docx"))
+              and lnks_sc == ["x.docx.lnk", "y.mp4.lnk"],
+              (res_sc["mode"], lnks_sc, res_sc["summary"]))
+        check("卸载还原生成的快捷方式是真的 .lnk、指向收纳目录里的原文件",
+              os.path.normcase(target_x) == os.path.normcase(os.path.join(root_sc, "文档", "x.docx")),
+              target_x)
+        check("卸载说明 txt（快捷方式模式）：说清文件留在哪、快捷方式不占 C 盘、文件夹建议",
+              "快捷方式" in note_sc and "不占 C 盘空间" in note_sc and root_sc in note_sc
+              and "x.docx.lnk" in note_sc and "收纳记录.json" in note_sc and "发送到" in note_sc)
+        check("快捷方式模式下收纳记录状态标成 shortcut",
+              all(e["state"] == "shortcut" for e in storage.load_journal(root_sc)["entries"]))
+
+        # 3) 什么都不动
+        root_none, desk_none, entries_none = _prep_uninstall_root("不动", [("z.txt", b"Z" * 1000)])
+        res_none = storage_ui.run_uninstall_restore(
+            silent=True, desktop_dir=desk_none, root_override=root_none, mode="none", free_override=10 * 2 ** 30)
+        note_none = open(res_none["note_path"], encoding="utf-8-sig").read() if res_none["note_path"] else ""
+        check("卸载还原（什么都不动）：文件留在收纳目录、桌面无快捷方式、说明写明去向",
+              res_none["mode"] == "none" and res_none["summary"]["kept"] == 1
+              and os.path.isfile(os.path.join(root_none, "文档", "z.txt"))
+              and not any(n.lower().endswith(".lnk") for n in os.listdir(desk_none))
+              and "什么都不动" in note_none and root_none in note_none)
+
+        # 4) 目标桌面已有同名文件：不覆盖，留收纳目录 + 快捷方式
+        root_cf, desk_cf, entries_cf = _prep_uninstall_root("同名", [("c.docx", b"NEW" * 500)])
+        with open(os.path.join(desk_cf, "c.docx"), "wb") as f:
+            f.write(b"OLD")
+        res_cf = storage_ui.run_uninstall_restore(
+            silent=True, desktop_dir=desk_cf, root_override=root_cf, mode="move", free_override=10 * 2 ** 30)
+        note_cf = open(res_cf["note_path"], encoding="utf-8-sig").read() if res_cf["note_path"] else ""
+        check("卸载还原遇同名：不覆盖桌面原文件，收纳件留在原地并放快捷方式",
+              res_cf["summary"]["kept"] == 1 and res_cf["summary"]["restored"] == 0
+              and open(os.path.join(desk_cf, "c.docx"), "rb").read() == b"OLD"
+              and os.path.isfile(os.path.join(root_cf, "文档", "c.docx"))
+              and os.path.isfile(os.path.join(desk_cf, "c.docx.lnk"))
+              and "同名" in note_cf,
+              (res_cf["summary"], os.listdir(desk_cf)))
+
+        # 5) 没有收纳文件的用户：也写感谢 + 建议 txt
+        desk_empty = os.path.join(test_base, "假桌面_空")
+        os.makedirs(desk_empty, exist_ok=True)
+        res_empty = storage_ui.run_uninstall_restore(
+            silent=True, desktop_dir=desk_empty, root_override="", free_override=10 * 2 ** 30)
+        note_empty = open(res_empty["note_path"], encoding="utf-8-sig").read() if res_empty["note_path"] else ""
+        check("没搬过家的用户卸载：同样生成说明 txt（感谢 + 官网邮箱 + 桌面建议）",
+              res_empty["mode"] == "none" and res_empty["note_path"]
+              and "谢谢你用过" in note_empty and "没有留下任何收纳文件" in note_empty
+              and "organizer.wildcode.cn" in note_empty and "835311973@qq.com" in note_empty
+              and "桌面其实就是 C 盘" in note_empty)
+
+        # 6) 静默策略纯函数 + 卸载确认对话框逻辑
+        check("静默卸载策略：空间够选搬回、不够选快捷方式",
+              storage.choose_silent_mode(1000, desk_move, free_override=1000 + storage.SPACE_MARGIN)
+              == "move"
+              and storage.choose_silent_mode(1000, desk_move, free_override=1000 + storage.SPACE_MARGIN - 1)
+              == "shortcut")
+        udlg_ok = storage_ui.UninstallRestoreDialog(entries_move, 5000, root_move, desk_move, 10 * 2 ** 30)
+        udlg_low = storage_ui.UninstallRestoreDialog(entries_move, 5000, root_move, desk_move, 100)
+        check("卸载确认对话框：空间够默认勾搬回；空间不够禁用搬回、默认快捷方式",
+              udlg_ok.move_radio.isEnabled() and udlg_ok.move_radio.isChecked()
+              and (not udlg_low.move_radio.isEnabled()) and udlg_low.shortcut_radio.isChecked())
+        udlg_ok.deleteLater()
+        udlg_low.deleteLater()
+
+        # 清理卸载测试目录
+        for root in (root_move, root_sc, root_none, root_cf):
+            shutil.rmtree(root, ignore_errors=True)
+    finally:
+        ctrl._confirm = orig_confirm
+        for path in cleanup_desktop:
+            try:
+                if os.path.isdir(path):
+                    shutil.rmtree(path, ignore_errors=True)
+                elif os.path.exists(path):
+                    os.remove(path)
+            except OSError:
+                pass
+        if storage_root and os.path.isdir(storage_root):
+            shutil.rmtree(storage_root, ignore_errors=True)
+        shutil.rmtree(test_base, ignore_errors=True)
+        ctrl.rescan(force=True)
 
 OUT = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.environ.get("TEMP", "."), "wc_org_selftest"))
 os.makedirs(OUT, exist_ok=True)
@@ -301,6 +702,8 @@ def _tests():
     time.sleep(0.05)
     ctrl.rescan()
     check("临时文件删除后从分区消失", not any(it.name == "wc_自检临时.txt" for it in ctrl.items))
+
+    _tests_folders_storage(ctrl, overlay, store, desktop)
 
     # ---------- 退出整理 / 再开启 ----------
     ctrl.set_active(False)

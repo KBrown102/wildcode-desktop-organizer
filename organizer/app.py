@@ -11,10 +11,12 @@ import time
 
 from PySide6.QtCore import QObject, QPoint, QRect, QSize, Qt, QTimer
 from PySide6.QtGui import QAction, QActionGroup, QColor, QIcon, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
-from PySide6.QtWidgets import QMenu, QMessageBox, QProgressDialog, QSystemTrayIcon
+from PySide6.QtWidgets import QDialog, QFileDialog, QMenu, QMessageBox, QProgressDialog, QSystemTrayIcon
 
 from . import appinfo
 from . import items as items_mod
+from . import storage
+from . import storage_ui
 from . import store as store_mod
 from . import theme as theme_mod
 from . import updater
@@ -72,6 +74,13 @@ class OrganizerApp(QObject):
         self.icons = items_mod.IconProvider()
         self.items = []
         self.snapshot = ()
+        self.folder_items = {}
+        self.folder_missing = {}
+        self._folder_snap = ()
+        self._auto_pending = {}
+        self._auto_backoff = {}
+        self._sync_warned = False
+        self._auto_moving = False
         self.overlay = None
         self.tray = None
         self._tray_menu = None
@@ -111,10 +120,11 @@ class OrganizerApp(QObject):
         else:
             self.store.ensure_defaults(work, {})
 
+        self._scan_folders()
         screen = self.qapp.primaryScreen()
         self.overlay = OverlayWindow(self, screen)
         self.overlay.rebuild_panels()
-        self.overlay.set_items(self.items)
+        self.overlay.set_items(self.items, self.folder_items, self.folder_missing)
 
         self._build_tray()
 
@@ -165,6 +175,40 @@ class OrganizerApp(QObject):
         act_org = QAction("一键整理桌面", menu)
         act_org.triggered.connect(self.organize_all)
         menu.addAction(act_org)
+
+        # ---- 映射 / 收纳 ----
+        cfg = storage.conf(self.store)
+        act_map = QAction("映射文件夹为分区…", menu)
+        act_map.triggered.connect(self.pick_mapped_folder)
+        menu.addAction(act_map)
+        act_store = QAction("收纳设置与整理…" if cfg.get("enabled") else "把桌面文件收纳到其他盘…", menu)
+        act_store.triggered.connect(self.open_storage_wizard)
+        menu.addAction(act_store)
+        root = cfg.get("root") or ""
+        if cfg.get("enabled") and root:
+            missing_cats = [cat for cat in storage.STORAGE_KINDS
+                            if storage.storage_zone_for_category(self.store, cat) is None]
+            if missing_cats:
+                sub = menu.addMenu("新建收纳分区")
+                sub.setStyleSheet(MENU_QSS)
+                for cat in missing_cats:
+                    act_cat = QAction(storage.STORAGE_KIND_LABELS[cat], sub)
+                    act_cat.triggered.connect(lambda _checked=False, c=cat: self.create_storage_zone(c))
+                    sub.addAction(act_cat)
+            recents = storage.recent_moved_entries(root, 10)
+            if recents:
+                rec_menu = menu.addMenu("最近收纳（可撤销）")
+                rec_menu.setStyleSheet(MENU_QSS)
+                for entry in recents:
+                    label = "撤销：%s（%s）" % (
+                        os.path.basename(entry.get("dst") or ""), storage.fmt_size(entry.get("size") or 0))
+                    act_undo = QAction(label, rec_menu)
+                    act_undo.triggered.connect(lambda _checked=False, eid=entry.get("id"): self.undo_last_move(eid))
+                    rec_menu.addAction(act_undo)
+                rec_menu.addSeparator()
+                act_open_root = QAction("打开收纳文件夹", rec_menu)
+                act_open_root.triggered.connect(lambda: self.open_path_in_explorer(root))
+                rec_menu.addAction(act_open_root)
 
         theme_menu = menu.addMenu("皮肤（全部免费）")
         theme_menu.setStyleSheet(MENU_QSS)
@@ -391,27 +435,122 @@ class OrganizerApp(QObject):
             win32desk.ensure_above_desktop(int(self.overlay.winId()))
         self.rescan()
 
+    def _scan_folders(self):
+        """扫描所有映射 / 收纳分区绑定的真实文件夹。"""
+        folder_items = {}
+        folder_missing = {}
+        snaps = []
+        for zone in self.store.zones:
+            if not storage.is_folder_zone(zone):
+                continue
+            zid = zone["id"]
+            path = storage.zone_path(zone)
+            if path and os.path.isdir(path):
+                fitems, fsnap = items_mod.scan_folder(path)
+                folder_items[zid] = fitems
+                folder_missing[zid] = False
+                snaps.append((zid, os.path.normcase(os.path.abspath(path)), fsnap))
+            else:
+                folder_items[zid] = []
+                folder_missing[zid] = True
+                snaps.append((zid, "", ()))
+        snaps.sort(key=lambda entry: entry[0])
+        self.folder_items = folder_items
+        self.folder_missing = folder_missing
+        self._folder_snap = tuple(snaps)
+
     def rescan(self, force=False):
         try:
             items, snap = items_mod.scan_desktop(self.store.show_system)
         except Exception:  # noqa: BLE001
             log.exception("scan desktop failed")
             return False
-        if not force and snap == self.snapshot:
-            return False
+        prev_snap = self.snapshot
+        prev_folder = self._folder_snap
         self.items, self.snapshot = items, snap
-        keys = {it.key for it in items}
-        if self.store.prune_assignments(keys):
-            self.store.save()
-        if self.overlay is not None:
-            self.overlay.set_items(items)
-        return True
+        self._scan_folders()
+        changed = bool(force or snap != prev_snap or self._folder_snap != prev_folder)
+        if changed:
+            keys = {it.key for it in items}
+            if self.store.prune_assignments(keys):
+                self.store.save()
+            if self.overlay is not None:
+                self.overlay.set_items(items, self.folder_items, self.folder_missing)
+        # 自动收纳要看连续两轮巡检，桌面没变化时也得跑
+        self._maybe_auto_move(items)
+        return changed
+
+    # ------------------------------------------------------------------ 自动收纳
+    def _maybe_auto_move(self, items):
+        cfg = storage.conf(self.store)
+        if not (cfg.get("enabled") and cfg.get("auto") and cfg.get("root")):
+            self._auto_pending.clear()
+            return
+        if self._updating or self._auto_moving:
+            return
+        root = cfg.get("root") or ""
+        if not root or not os.path.isdir(root):
+            return
+        desktop = items_mod.user_desktop_dir()
+        if storage.is_sync_desktop(desktop):
+            if not self._sync_warned:
+                self._sync_warned = True
+                self.notify("桌面在同步盘里，为避免同步冲突，自动收纳先不启用；手动拖进收纳分区不受影响")
+            return
+        now = time.time()
+        pending = {}
+        ready = []
+        for item in items:
+            if not storage.is_auto_eligible(item, cfg):
+                continue
+            if self._auto_backoff.get(item.key, 0) > now:
+                continue
+            mtime = int(item.mtime)
+            prev = self._auto_pending.get(item.key)
+            if prev and prev[0] == int(item.size) and prev[1] == mtime:
+                first = prev[2]
+                if now - first >= 1.2:
+                    ready.append(item)
+                    continue
+                pending[item.key] = (int(item.size), mtime, first)
+            else:
+                pending[item.key] = (int(item.size), mtime, now)
+        self._auto_pending = pending
+        for item in ready:
+            QTimer.singleShot(0, lambda it=item: self.auto_move_item(it))
+
+    def auto_move_item(self, item):
+        if self._auto_moving or self._updating:
+            return
+        cfg = storage.conf(self.store)
+        if not (cfg.get("enabled") and cfg.get("auto")):
+            return
+        if not item.path or not os.path.exists(item.path):
+            return
+        self._auto_moving = True
+        try:
+            res = self._move_desktop_auto(item, manual=False)
+        finally:
+            self._auto_moving = False
+        if res is None:
+            # 被占用 / 出错：60 秒内不反复试，避免刷提示
+            self._auto_backoff[item.key] = time.time() + 60
+            return
+        dst, zone = res
+        self.rescan(force=True)
+        self._sync_tray_menu()
+        self.notify("已自动收纳「%s」到 %s 盘（托盘菜单「最近收纳」可撤销）" % (
+            item.name, storage.drive_tag(dst) or "其他"))
 
     # ------------------------------------------------------------------ 桌面项操作
     def _find_item(self, key):
         for item in self.items:
             if item.key == key:
                 return item
+        for fitems in self.folder_items.values():
+            for item in fitems:
+                if item.key == key:
+                    return item
         return None
 
     def open_item(self, item):
@@ -428,6 +567,9 @@ class OrganizerApp(QObject):
         item = self._find_item(key)
         zone = self.store.zone(zid)
         if item is None or zone is None:
+            return
+        if storage.is_folder_zone(zone):
+            self.handle_zone_action(item, zid)
             return
         if zone.get("locked"):
             self.notify("分区「%s」已锁定，先解锁再放" % zone["name"])
@@ -455,7 +597,7 @@ class OrganizerApp(QObject):
             self.overlay.refresh_panels()
             self.notify("已把 %d 个桌面项放进「%s」" % (count, zone["name"]))
         elif paths:
-            self.notify("只收桌面上的项目；其他位置的文件不会搬动")
+            self.notify("这个分区只归类桌面图标；想把文件搬到别的盘，请拖进映射 / 收纳分区")
 
     def reset_item(self, key):
         self.store.reset_assign(key)
@@ -464,9 +606,370 @@ class OrganizerApp(QObject):
 
     def refresh_icon(self, key):
         self.icons.invalidate(key)
-        self.overlay.refresh_panels()
-        for panel in self.overlay.panels.values():
-            panel.icon_view.update()
+        if self.overlay is not None:
+            self.overlay.refresh_panels()
+            for panel in self.overlay.panels.values():
+                panel.icon_view.update()
+
+    # ------------------------------------------------------------------ 搬进 / 搬出文件夹分区
+    def _folder_zone_of_path(self, path):
+        try:
+            target = os.path.normcase(os.path.abspath(os.path.dirname(path)))
+        except (OSError, ValueError):
+            return None
+        for zone in self.store.zones:
+            if not storage.is_folder_zone(zone):
+                continue
+            try:
+                if os.path.normcase(os.path.abspath(storage.zone_path(zone))) == target:
+                    return zone
+            except (OSError, ValueError):
+                continue
+        return None
+
+    def handle_item_drop(self, key, zid):
+        item = self._find_item(key)
+        if item is None:
+            return
+        self.handle_zone_action(item, zid)
+
+    def handle_zone_action(self, item, zid):
+        """右键「移到分区」/ 拖进分区：目标分区决定是虚拟归类还是真实搬家。"""
+        zone = self.store.zone(zid)
+        if zone is None or item is None:
+            return
+        if zone.get("locked"):
+            self.notify("分区「%s」已锁定，先解锁再放" % zone["name"])
+            return
+        if storage.is_folder_zone(zone):
+            if item.virtual:
+                self.notify("系统图标不能搬")
+                return
+            if getattr(item, "source", "desktop") == "folder":
+                current_zone = self._folder_zone_of_path(item.path)
+                if current_zone is not None and current_zone["id"] == zid:
+                    return
+            res = self._move_item_to_zone(item, zone, manual=True)
+            if res is None:
+                return
+            dst, target_zone = res
+            self.rescan(force=True)
+            self._sync_tray_menu()
+            self.notify("已搬进「%s」：%s" % (target_zone["name"], os.path.basename(dst)))
+        else:
+            if getattr(item, "source", "desktop") == "folder":
+                self.move_folder_item_to_desktop(item, zid)
+            else:
+                self.assign_item(item.key, zid)
+
+    def _move_desktop_auto(self, item, manual=True):
+        category = storage.auto_kind_for(item)
+        if category is None:
+            if manual:
+                self.notify("这类项目不会自动搬：%s" % item.name)
+            return None
+        zone = storage.ensure_storage_zone(self.store, category)
+        if zone is None:
+            self.notify("还没配置收纳目录")
+            return None
+        if zone.get("locked"):
+            return None
+        self.store.save()
+        return self._move_item_to_zone(item, zone, manual=manual)
+
+    def _move_item_to_zone(self, item, zone, manual=True):
+        """把真实文件 / 文件夹搬进映射或收纳分区绑定的文件夹。成功返回 (dst, zone)。"""
+        cfg = storage.conf(self.store)
+        root = cfg.get("root") or ""
+        if item.virtual:
+            self.notify("系统图标不能搬")
+            return None
+        if not item.path or not os.path.exists(item.path):
+            self.notify("「%s」已经不在了，可能刚被移动或删除" % item.name)
+            return None
+        target_dir = storage.zone_path(zone)
+        if not target_dir:
+            self.notify("分区「%s」没有绑定文件夹" % zone["name"])
+            return None
+        if getattr(item, "source", "desktop") == "folder":
+            try:
+                if os.path.normcase(os.path.abspath(os.path.dirname(item.path))) == os.path.normcase(os.path.abspath(target_dir)):
+                    return None
+            except (OSError, ValueError):
+                pass
+        result = storage.safe_move(item.path, target_dir)
+        if not result.ok:
+            log.warning("move failed: %s -> %s: %s", item.path, target_dir, result.error)
+            if manual:
+                self.notify("搬不动「%s」：%s" % (item.name, result.error or "未知错误"))
+            return None
+        source_is_folder = getattr(item, "source", "desktop") == "folder"
+        if storage.is_storage_zone(zone) and root:
+            if source_is_folder:
+                old_entry = storage.find_entry_by_dst(root, item.path)
+                if old_entry is not None:
+                    storage.update_entry(
+                        root, old_entry["id"], dst=result.dst,
+                        zone_id=zone["id"], zone_name=zone["name"], state="moved")
+                else:
+                    storage.record_move(
+                        root, item.path, result.dst, kind=item.kind, zone_id=zone["id"],
+                        zone_name=zone["name"], size=item.size, mtime=item.mtime,
+                        source="manual")
+            else:
+                storage.record_move(
+                    root, item.path, result.dst, kind=item.kind, zone_id=zone["id"],
+                    zone_name=zone["name"], size=item.size, mtime=item.mtime,
+                    source=("manual" if manual else "auto"))
+        elif root and source_is_folder:
+            # 从收纳分区挪去映射分区 / 别处：原记录不再算待还原
+            storage.mark_moved_out(root, item.path, new_dst=result.dst, new_zone=zone["name"], state="moved_out")
+        self.icons.invalidate(item.key)
+        return result.dst, zone
+
+    def move_folder_item_to_desktop(self, item, zid=None):
+        """把映射 / 收纳分区里的文件搬回桌面；指定了桌面分区就顺便归到那个分区。"""
+        if item is None or item.virtual:
+            return None
+        zone = self.store.zone(zid) if zid else None
+        if zone is not None and storage.is_folder_zone(zone):
+            zone = None
+        desktop_dir = items_mod.user_desktop_dir()
+        if not os.path.isdir(desktop_dir):
+            self.notify("桌面目录不存在，搬不回去")
+            return None
+        result = storage.safe_move(item.path, desktop_dir)
+        if not result.ok:
+            self.notify("搬不回桌面：%s" % (result.error or "未知错误"))
+            return None
+        root = storage.conf(self.store).get("root") or ""
+        if root:
+            storage.mark_moved_out(root, item.path, new_dst=result.dst, state="restored")
+        new_key = os.path.normcase(os.path.abspath(result.dst))
+        new_kind = items_mod.classify_path(result.dst, os.path.isdir(result.dst))
+        if zone is not None:
+            self.store.assign(new_key, zone["id"], new_kind)
+            self.store.save()
+        self.icons.invalidate(item.key)
+        self.rescan(force=True)
+        self._sync_tray_menu()
+        target_name = zone["name"] if zone is not None else "桌面"
+        self.notify("已把「%s」搬回桌面%s" % (item.name, ("并放进「%s」" % target_name) if zone is not None else ""))
+        return result.dst
+
+    def handle_paths_drop(self, paths, zid):
+        """外部文件拖进分区：桌面分区只做归类；映射 / 收纳分区 = 真实搬进来。"""
+        zone = self.store.zone(zid)
+        if zone is None:
+            return
+        if zone.get("locked"):
+            self.notify("分区「%s」已锁定，先解锁再放" % zone["name"])
+            return
+        if not storage.is_folder_zone(zone):
+            self.assign_paths(paths, zid)
+            return
+        cfg = storage.conf(self.store)
+        root = cfg.get("root") or ""
+        target_dir = storage.zone_path(zone)
+        moved = 0
+        moved_size = 0
+        errors = []
+        for path in paths:
+            if not path or not os.path.exists(path):
+                continue
+            name = os.path.basename(path.rstrip("\\/"))
+            is_dir = os.path.isdir(path)
+            try:
+                size = storage.path_size(path)
+                mtime = os.path.getmtime(path)
+            except OSError:
+                size, mtime = 0, 0
+            result = storage.safe_move(path, target_dir)
+            if not result.ok:
+                errors.append("%s：%s" % (name, result.error or "失败"))
+                continue
+            moved += 1
+            moved_size += size
+            if storage.is_storage_zone(zone) and root:
+                storage.record_move(
+                    root, path, result.dst,
+                    kind=items_mod.classify_path(path, is_dir), zone_id=zone["id"],
+                    zone_name=zone["name"], size=size, mtime=mtime, source="manual")
+        if moved:
+            self.store.save()
+            self.rescan(force=True)
+            self._sync_tray_menu()
+            self.notify("已把 %d 个文件（%s）搬进「%s」" % (moved, storage.fmt_size(moved_size), zone["name"]))
+        if errors:
+            self.notify("有 %d 个没搬成：%s" % (len(errors), errors[0]))
+
+    def undo_last_move(self, entry_id=None):
+        root = storage.conf(self.store).get("root") or ""
+        if not root:
+            self.notify("还没有配置收纳目录")
+            return False
+        if entry_id is None:
+            recents = storage.recent_moved_entries(root, 1)
+            if not recents:
+                self.notify("没有可以撤销的收纳记录")
+                return False
+            entry_id = recents[0]["id"]
+        ok, detail = storage.undo_move(root, entry_id)
+        if not ok:
+            self.notify("撤销失败：%s" % detail)
+            self._sync_tray_menu()
+            return False
+        self.rescan(force=True)
+        self._sync_tray_menu()
+        self.notify("已搬回桌面：%s" % os.path.basename(detail))
+        return True
+
+    # ------------------------------------------------------------------ 映射 / 收纳配置
+    def open_path_in_explorer(self, path):
+        if path and os.path.exists(path):
+            try:
+                os.startfile(path)  # noqa: S606
+            except OSError as exc:
+                self.notify("打不开：%s" % exc)
+        else:
+            self.notify("路径不存在：%s" % (path or "（空）"))
+
+    def open_zone_folder(self, zid):
+        zone = self.store.zone(zid)
+        if zone is None:
+            return
+        self.open_path_in_explorer(storage.zone_path(zone))
+
+    def add_mapped_zone(self, folder, notify=True):
+        if not folder or not os.path.isdir(folder):
+            self.notify("文件夹不存在：%s" % (folder or "（空）"))
+            return None
+        folder = os.path.abspath(folder)
+        desktop = os.path.normcase(os.path.abspath(items_mod.user_desktop_dir()))
+        if os.path.normcase(folder) == desktop:
+            self.notify("这就是桌面本身，不用再映射")
+            return None
+        for zone in self.store.zones:
+            if storage.is_mapped_zone(zone):
+                try:
+                    if os.path.normcase(os.path.abspath(storage.zone_path(zone))) == os.path.normcase(folder):
+                        self.notify("这个文件夹已经映射成分区了：%s" % zone["name"])
+                        return zone
+                except (OSError, ValueError):
+                    pass
+        zone = storage.add_mapped_zone(self.store, folder)
+        self.store.save()
+        if self.overlay is not None:
+            self.overlay.rebuild_panels()
+        self.rescan(force=True)
+        if notify:
+            self.notify("已添加映射分区「%s」：显示这个文件夹，不动里面的东西" % zone["name"])
+        return zone
+
+    def pick_mapped_folder(self):
+        folder = QFileDialog.getExistingDirectory(None, "选择要映射到桌面的文件夹", "")
+        if not folder:
+            return None
+        return self.add_mapped_zone(folder)
+
+    def open_storage_wizard(self):
+        self.rescan(force=True)
+        dlg = storage_ui.StorageDialog(self.store, self.items)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return False
+        return self.apply_storage_options(dlg)
+
+    def apply_storage_options(self, dlg):
+        """把向导设置落盘，并按勾选迁移现有桌面文件。返回是否成功。"""
+        opts = dlg.apply()
+        root = opts["root"]
+        err = storage.prepare_root(root)
+        if err:
+            QMessageBox.warning(None, "收纳到其他盘", "收纳目录建不了：\n%s" % err)
+            return False
+        # 换收纳根目录时，已有收纳分区跟着对新目录，别继续指着老地方
+        for zone in self.store.zones:
+            if not storage.is_storage_zone(zone):
+                continue
+            label = storage.STORAGE_KIND_LABELS.get(zone.get("cat") or "", "")
+            if not label:
+                continue
+            zone["path"] = os.path.join(root, label)
+            try:
+                os.makedirs(zone["path"], exist_ok=True)
+            except OSError:
+                pass
+        keys = list(opts.get("migrate_keys") or [])
+        moved = 0
+        moved_size = 0
+        failed = []
+        progress = None
+        if keys:
+            progress = QProgressDialog("正在搬到 %s …" % root, "", 0, len(keys), None)
+            progress.setWindowTitle("把桌面文件收纳到其他盘")
+            progress.setWindowModality(Qt.WindowModality.WindowModal)
+            progress.setMinimumDuration(0)
+            progress.setMinimumWidth(460)
+            progress.setCancelButton(None)
+            progress.setAutoClose(False)
+            progress.setAutoReset(False)
+            progress.show()
+            self.qapp.processEvents()
+        try:
+            for idx, key in enumerate(keys):
+                item = self._find_item(key)
+                if item is None or not os.path.exists(item.path):
+                    continue
+                if progress is not None:
+                    progress.setLabelText("正在搬第 %d / %d 个：%s\n%s" % (
+                        idx + 1, len(keys), item.name, storage.fmt_size(item.size)))
+                    progress.setValue(idx)
+                    self.qapp.processEvents()
+                res = self._move_desktop_auto(item, manual=True)
+                if res is None:
+                    failed.append(item.name)
+                else:
+                    moved += 1
+                    moved_size += int(item.size or 0)
+        finally:
+            if progress is not None:
+                progress.close()
+        storage.ensure_zones_for_filled_categories(self.store)
+        self.store.save()
+        self._auto_pending.clear()
+        self._auto_backoff.clear()
+        if self.overlay is not None:
+            self.overlay.rebuild_panels()
+        self.rescan(force=True)
+        self._sync_tray_menu()
+        if moved:
+            msg = "已把 %d 个文件（%s）搬到 %s" % (moved, storage.fmt_size(moved_size), root)
+            if failed:
+                msg += "；%d 个没搬成（%s），原件还在桌面" % (len(failed), "、".join(failed[:3]))
+            self.notify(msg)
+        else:
+            self.notify("收纳设置已保存：%s" % root)
+        return True
+
+    def create_storage_zone(self, category):
+        cfg = storage.conf(self.store)
+        if not (cfg.get("enabled") and cfg.get("root")):
+            return self.open_storage_wizard()
+        zone = storage.ensure_storage_zone(self.store, category)
+        if zone is None:
+            return None
+        try:
+            os.makedirs(storage.zone_path(zone), exist_ok=True)
+        except OSError as exc:
+            self.notify("建不了文件夹：%s" % exc)
+            return None
+        self.store.save()
+        if self.overlay is not None:
+            self.overlay.rebuild_panels()
+        self.rescan(force=True)
+        self._sync_tray_menu()
+        self.notify("已新建收纳分区「%s」" % zone["name"])
+        return zone
 
     # ------------------------------------------------------------------ 分区操作
     def new_zone(self, x=None, y=None):
@@ -488,12 +991,22 @@ class OrganizerApp(QObject):
         if len(self.store.zones) <= 1:
             self.notify("至少要保留一个分区")
             return
-        if not self._confirm("删除分区",
-                             "删除分区「%s」？\n\n里面的图标不会丢：单独指定过这个分区的图标会回到按类型归类的分区。" % zone["name"]):
+        if storage.is_folder_zone(zone):
+            kind_name = "收纳分区" if storage.is_storage_zone(zone) else "映射分区"
+            if not self._confirm(
+                    "删除%s" % kind_name,
+                    "删除%s「%s」？\n\n只会去掉桌面上的这个分区入口：\n文件夹和里面的文件不会被删除，也不会被移动。\n\n文件夹位置：%s"
+                    % (kind_name, zone["name"], storage.zone_path(zone) or "（未绑定）")):
+                return
+        elif not self._confirm("删除分区",
+                               "删除分区「%s」？\n\n里面的图标不会丢：单独指定过这个分区的图标会回到按类型归类的分区。" % zone["name"]):
             return
         self.store.delete_zone(zid)
         self.store.save()
-        self.overlay.rebuild_panels()
+        if self.overlay is not None:
+            self.overlay.rebuild_panels()
+        self.rescan(force=True)
+        self._sync_tray_menu()
 
     def set_zone_sort(self, zid, sort_key=None, desc=None):
         zone = self.store.zone(zid)
@@ -535,7 +1048,10 @@ class OrganizerApp(QObject):
         heights = {}
         max_h = max(220, work.height() - 32)
         for zone in self.store.zones:
-            count = grouped.get(zone["id"], 0)
+            if storage.is_folder_zone(zone):
+                count = len(self.folder_items.get(zone["id"], []))
+            else:
+                count = grouped.get(zone["id"], 0)
             heights[zone["id"]] = min(store_mod.recommended_height(count), max_h)
         self.store.layout_zones(work, heights)
         self.store.save()
@@ -551,6 +1067,13 @@ class OrganizerApp(QObject):
         act_org = QAction("一键整理桌面", menu)
         act_org.triggered.connect(self.organize_all)
         menu.addAction(act_org)
+        act_map = QAction("映射文件夹为分区…", menu)
+        act_map.triggered.connect(self.pick_mapped_folder)
+        menu.addAction(act_map)
+        act_store = QAction("收纳设置与整理…" if storage.conf(self.store).get("enabled")
+                            else "把桌面文件收纳到其他盘…", menu)
+        act_store.triggered.connect(self.open_storage_wizard)
+        menu.addAction(act_store)
         menu.addSeparator()
 
         theme_menu = menu.addMenu("皮肤（全部免费）")

@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>WildCode 桌面整理 — 把桌面图标收进半透明分区 | 野码</title>
-<meta name="description" content="WildCode 桌面整理是 WildCode 野码出品的免费 Windows 桌面整理工具：隐藏系统桌面图标，改用桌面层半透明分区自动归类，可拖动、缩放、折叠、锁定、搜索，9 套皮肤全部免费，不移动任何文件。">
+<meta name="description" content="WildCode 桌面整理是 WildCode 野码出品的免费 Windows 桌面整理工具：隐藏系统桌面图标，改用桌面层半透明分区自动归类，可拖动、缩放、折叠、锁定、搜索，9 套皮肤全部免费；默认不碰桌面文件，也可选把大文件收纳到其他盘并在卸载前自动还原。">
 <meta property="og:title" content="WildCode 桌面整理 — 桌面图标不删不改，收进半透明分区">
 <meta property="og:description" content="隐藏系统桌面图标，改用桌面层半透明分区显示；按类型自动归类，拖到别的分区即手动指派，退出立刻恢复原样。免费、无广告、无账号，支持 Windows 10/11。">
 <meta property="og:type" content="website">
@@ -560,7 +560,7 @@ footer{position:relative;z-index:2;border-top:1px solid var(--line-soft);padding
 <header class="hero" id="top">
   <div class="wrap">
     <div class="hero-head">
-      <span class="kicker"><i></i>WildCode 桌面整理 · Windows 桌面分区 v1.0.2.1</span>
+      <span class="kicker"><i></i>WildCode 桌面整理 · Windows 桌面分区 v1.1.0.0</span>
       <h1>桌面图标不删不改，<br><em>收进半透明分区里</em></h1>
       <p class="hero-sub">系统桌面图标藏起来，换成贴在壁纸上的半透明分区：按类型自动归类，拖到别的分区就手动固定，退出或关掉整理立刻恢复原样。纯本地运行，不登录、无广告、没有会员。</p>
       <div class="hero-cta">
@@ -571,7 +571,7 @@ footer{position:relative;z-index:2;border-top:1px solid var(--line-soft);padding
         <a class="btn btn-ghost" href="#deskDemo">上手拖一拖试试</a>
       </div>
       <div class="hero-meta">
-        <span><i></i>v1.0.2.1</span>
+        <span><i></i>v1.1.0.0</span>
         <span><i></i>Windows 10 / 11 x64</span>
         <span><i></i>安装版 / 便携版</span>
         <span><i></i>9 套皮肤全部免费</span>
@@ -643,7 +643,7 @@ footer{position:relative;z-index:2;border-top:1px solid var(--line-soft);padding
     <div class="stat"><b>8<span>个</span></b><p>默认分区：程序 / 文件夹 / 文档 / 图片 / 影音 / 压缩包 / 系统 / 其他</p></div>
     <div class="stat"><b>9<span>套</span></b><p>皮肤全部免费，每个分区还能单独调底色、透明度、字号、圆角</p></div>
     <div class="stat"><b>1.5<span>秒</span></b><p>巡检一次桌面，新增文件自动出现、删除自动消失</p></div>
-    <div class="stat"><b>0<span>个</span></b><p>桌面文件被移动或改名；退出时系统图标原样恢复</p></div>
+    <div class="stat"><b>0<span>个</span></b><p>桌面分区默认搬移或改名文件；只有你主动建的映射/收纳分区才会搬，且可撤销</p></div>
   </div>
 </section>
 
@@ -659,7 +659,7 @@ footer{position:relative;z-index:2;border-top:1px solid var(--line-soft);padding
       <article class="feat">
         <div class="f-ico"><svg viewBox="0 0 24 24"><path d="M3 6s3.5-1.5 6-.5S15 7 18 5.5 21 5 21 5v13s-3.5-1.5-6-.5-6 1.5-9 0-3-.5-3-.5z"/><path d="M3 12c2.5 0 4 1 6 1s3.5-1 6-1 3.5.5 6 .5"/></svg></div>
         <h3>隐藏系统图标，不改原排列</h3>
-        <p>只把桌面图标列表视图藏起来，不移动、不重命名、不删除任何桌面文件。关掉整理或退出程序，系统图标立刻恢复原样。</p>
+        <p>只把桌面图标列表视图藏起来，桌面分区默认不移动、不重命名、不删除任何文件。关掉整理或退出程序，系统图标立刻恢复原样。</p>
       </article>
       <article class="feat">
         <div class="f-ico"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="7" height="7" rx="1.5"/><rect x="14" y="4" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><path d="M14 17.5h7M17.5 14v7"/></svg></div>
@@ -762,9 +762,9 @@ footer{position:relative;z-index:2;border-top:1px solid var(--line-soft);padding
           <h3>它不会碰</h3>
         </div>
         <ul class="safe-list">
-          <li><i></i>不移动、不重命名、不删除桌面文件，也不改系统桌面图标的真实排列</li>
+          <li><i></i>桌面分区不移动、不重命名、不删除文件，也不改系统桌面图标的真实排列</li>
+          <li><i></i>映射分区、收纳分区只有你主动创建才会动文件：可撤销，跨盘搬家先校验哈希，卸载前还能自动搬回或留快捷方式</li>
           <li><i></i>退出程序或关掉整理，系统图标立刻恢复显示；不碰壁纸、任务栏和其他窗口</li>
-          <li><i></i>只收桌面目录里的项目，其他位置的东西拖到面板上会提示「只收桌面上的项目」</li>
           <li><i></i>不登录、无广告、不上传数据；除了检查更新和下载升级包访问 GitHub，不主动联网</li>
         </ul>
       </div>
@@ -775,12 +775,12 @@ footer{position:relative;z-index:2;border-top:1px solid var(--line-soft);padding
       <div class="rev-copy">
         <span class="sec-tag">可逆性演示</span>
         <h3>关掉整理，系统桌面原样回来</h3>
-        <p>它不搬家，也不接管文件：整理开着时只是把系统图标列表藏起来，在桌面层盖一张分区面板。关掉整理、退出程序或卸载之后，系统图标和文件都在原位。</p>
+        <p>桌面分区默认不搬家：整理开着时只是把系统图标列表藏起来，在桌面层盖一张分区面板。关掉整理或退出程序，系统图标和文件都在原位。想要把大文件挪出 C 盘，可以主动建映射分区或收纳分区，托盘可撤销，卸载前还会自动处理还原。</p>
         <div class="rev-toggle" role="group" aria-label="切换整理开关">
           <button type="button" class="on" data-revert="on" aria-pressed="true">整理开启</button>
           <button type="button" data-revert="off" aria-pressed="false">关掉整理</button>
         </div>
-        <p class="rev-status" id="revStatus" aria-live="polite">系统图标已隐藏，分区面板接管显示 · <b>0 个文件被移动</b></p>
+        <p class="rev-status" id="revStatus" aria-live="polite">系统图标已隐藏，分区面板接管显示 · <b>桌面文件默认一个没动</b></p>
       </div>
       <div class="rev-stage" aria-label="桌面整理开关示意">
         <div class="rv-bg" style="background-image:url('https://wildcode-img.oss-cn-chengdu.aliyuncs.com/organizer/bg-dusk.jpg')"></div>
@@ -819,10 +819,10 @@ footer{position:relative;z-index:2;border-top:1px solid var(--line-soft);padding
         <img class="dl-icon" src="https://wildcode-img.oss-cn-chengdu.aliyuncs.com/organizer/icon-organizer.png?v=2" alt="WildCode 桌面整理图标">
         <div>
           <h2>下载 WildCode 桌面整理</h2>
-          <p>当前版本 v1.0.2.1，支持 Windows 10 / 11（x64）。安装版和便携版功能一致：安装版带开始菜单、可选桌面图标和卸载项，便携版单个 exe 双击即用。</p>
+          <p>当前版本 v1.1.0.0，支持 Windows 10 / 11（x64）。安装版和便携版功能一致：安装版带开始菜单、可选桌面图标和卸载项（卸载前自动处理收纳文件并留说明 txt），便携版单个 exe 双击即用。</p>
           <div class="dl-meta">
-            <span class="chip tone">v1.0.2.1</span>
-            <span class="chip">安装包 33.3 MB</span>
+            <span class="chip tone">v1.1.0.0</span>
+            <span class="chip">安装包 33.4 MB</span>
             <span class="chip">便携版 47.6 MB</span>
             <span class="chip">内置自动更新</span>
             <span class="chip">免费 · 无广告</span>
@@ -830,11 +830,11 @@ footer{position:relative;z-index:2;border-top:1px solid var(--line-soft);padding
         </div>
       </div>
       <div class="dl-right">
-        <a class="dl-btn primary" href="https://github.com/KBrown102/wildcode-desktop-organizer/releases/download/v1.0.2.1/WildCode-Desktop-Organizer-Setup-1.0.2.1.exe" target="_blank" rel="noopener">
+        <a class="dl-btn primary" href="https://github.com/KBrown102/wildcode-desktop-organizer/releases/download/v1.1.0.0/WildCode-Desktop-Organizer-Setup-1.1.0.0.exe" target="_blank" rel="noopener">
           <svg viewBox="0 0 24 24"><path d="M12 3v12m0 0l-4.5-4.5M12 15l4.5-4.5M4 20h16"/></svg>
           <span><b>下载安装版（推荐）</b><small>Inno Setup 安装向导 · 免 UAC · 带卸载项</small></span>
         </a>
-        <a class="dl-btn secondary" href="https://github.com/KBrown102/wildcode-desktop-organizer/releases/download/v1.0.2.1/WildCode-DesktopOrganizer-1.0.2.1-portable.exe" target="_blank" rel="noopener">
+        <a class="dl-btn secondary" href="https://github.com/KBrown102/wildcode-desktop-organizer/releases/download/v1.1.0.0/WildCode-DesktopOrganizer-1.1.0.0-portable.exe" target="_blank" rel="noopener">
           <svg viewBox="0 0 24 24"><path d="M5 5h14v14H5zM9 9h6v6H9z"/></svg>
           <span><b>下载便携版</b><small>单个 exe，免安装，配置存在 %APPDATA%\WildCodeDesktopOrganizer</small></span>
         </a>
@@ -853,6 +853,12 @@ footer{position:relative;z-index:2;border-top:1px solid var(--line-soft);padding
       <p>下面的记录来自真实 Release，不挑好听的写。</p>
     </div>
     <div class="updates reveal">
+      <article class="upd">
+        <div class="upd-top"><span class="upd-tag">v1.1.0.0</span><time datetime="2026-12-26">2026-12-26</time></div>
+        <h3>映射分区、收纳分区：把桌面大文件挪到其他盘</h3>
+        <p>可以把任意已有文件夹映射成桌面分区，也可以选一个非系统盘根目录做收纳分区，把桌面文件真实搬过去；跨盘复制先回读 SHA-256 校验，同盘直接改名，剩余空间不足或重名不覆盖，托盘可撤销。自动收纳默认关，首次开启有向导（按类型 + 大小阈值，默认 10MB，跳过快捷方式和同步盘桌面）。卸载前自动处理收纳文件：空间够搬回桌面，不够或自选就留快捷方式或不动，并在桌面生成说明 txt。</p>
+        <a href="https://github.com/KBrown102/wildcode-desktop-organizer/releases/tag/v1.1.0.0" target="_blank" rel="noopener">查看这次发布 →</a>
+      </article>
       <article class="upd">
         <div class="upd-top"><span class="upd-tag">v1.0.2.1</span><time datetime="2026-12-26">2026-12-26</time></div>
         <h3>托盘图标改用随包 ico</h3>
@@ -898,7 +904,7 @@ footer{position:relative;z-index:2;border-top:1px solid var(--line-soft);padding
     <div class="faq reveal">
       <details open>
         <summary>会动我桌面上的文件吗？整理完后悔了怎么办？<span class="plus"></span></summary>
-        <div class="ans">不会。它只隐藏系统桌面图标列表视图，把桌面项目按类型显示在自己的半透明分区里；文件本身一个都不移动、不重命名、不删除，也不改系统图标的真实排列。关掉整理或直接退出程序，系统桌面图标立刻恢复原样。</div>
+        <div class="ans">桌面分区默认不会动文件：只隐藏系统桌面图标列表视图，把桌面项目按类型显示在半透明分区里，不改系统图标真实排列，关掉整理或退出就恢复原样。新增的映射分区和收纳分区是可选功能，只有你主动创建才会搬文件：拖进映射分区就是搬进那个文件夹，拖进收纳分区会搬到其他盘的收纳目录（跨盘先校验哈希，记录可撤销）。卸载时程序会先问怎么处理收纳文件：C 盘空间够就搬回桌面，不够或你选就只在桌面留快捷方式，并生成一份说明 txt 告诉文件搬去了哪里。</div>
       </details>
       <details>
         <summary>真的全免费吗？有没有会员、广告或者隐藏收费？<span class="plus"></span></summary>
@@ -918,7 +924,7 @@ footer{position:relative;z-index:2;border-top:1px solid var(--line-soft);padding
       </details>
       <details>
         <summary>更新怎么装？会偷偷上传东西吗？<span class="plus"></span></summary>
-        <div class="ans">启动后默认每天最多检查一次 GitHub Release（托盘里也能手动检查），发现新版本会弹更新说明，你点「立即更新」才下载。安装版下载 Setup 静默升级并重启，便携版下载新 exe 自替换后重启；下载完先核对文件大小和 sha256，校验不过不会安装。除了更新和打开这些链接，程序不联网、不上传，配置只写在 <code>%APPDATA%\WildCodeDesktopOrganizer</code>，卸载也不删。</div>
+        <div class="ans">启动后默认每天最多检查一次 GitHub Release（托盘里也能手动检查），发现新版本会弹更新说明，你点「立即更新」才下载。安装版下载 Setup 静默升级并重启，便携版下载新 exe 自替换后重启；下载完先核对文件大小和 sha256，校验不过不会安装。覆盖升级时旧卸载器只清程序文件，不会误触发收纳文件搬回或卸载说明。除了更新和打开这些链接，程序不联网、不上传，配置只写在 <code>%APPDATA%\WildCodeDesktopOrganizer</code>；收纳文件和 <code>收纳记录.json</code> 在你选的收纳目录里，卸载也不删。</div>
       </details>
       <details>
         <summary>为什么第一次运行提示未知发布商？<span class="plus"></span></summary>
@@ -933,13 +939,13 @@ footer{position:relative;z-index:2;border-top:1px solid var(--line-soft);padding
   <div class="wrap">
     <div class="end-box reveal">
       <h2>开始使用 WildCode 桌面整理</h2>
-      <p>Windows 10 / 11 x64 · 安装版 33.3 MB · 便携版 47.6 MB · 不需要账号，也不移动任何桌面文件。</p>
+      <p>Windows 10 / 11 x64 · 安装版 33.4 MB · 便携版 47.6 MB · 不需要账号；桌面分区默认不碰文件，收纳到其他盘为可选功能。</p>
       <div class="end-cta-row">
-        <a class="btn btn-primary" href="https://github.com/KBrown102/wildcode-desktop-organizer/releases/download/v1.0.2.1/WildCode-Desktop-Organizer-Setup-1.0.2.1.exe" target="_blank" rel="noopener">
+        <a class="btn btn-primary" href="https://github.com/KBrown102/wildcode-desktop-organizer/releases/download/v1.1.0.0/WildCode-Desktop-Organizer-Setup-1.1.0.0.exe" target="_blank" rel="noopener">
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0l-4.5-4.5M12 15l4.5-4.5M4 20h16"/></svg>
-          下载安装版 v1.0.2.1
+          下载安装版 v1.1.0.0
         </a>
-        <a class="btn btn-ghost" href="https://github.com/KBrown102/wildcode-desktop-organizer/releases/download/v1.0.2.1/WildCode-DesktopOrganizer-1.0.2.1-portable.exe" target="_blank" rel="noopener">下载便携版</a>
+        <a class="btn btn-ghost" href="https://github.com/KBrown102/wildcode-desktop-organizer/releases/download/v1.1.0.0/WildCode-DesktopOrganizer-1.1.0.0-portable.exe" target="_blank" rel="noopener">下载便携版</a>
       </div>
       <div class="end-links">
         <a href="#updates">查看更新记录</a>
@@ -992,7 +998,7 @@ footer{position:relative;z-index:2;border-top:1px solid var(--line-soft);padding
     </div>
 
     <div class="foot-bottom">
-      <span>© 2026 WildCode 野码 · WildCode 桌面整理 v1.0.2.1</span>
+      <span>© 2026 WildCode 野码 · WildCode 桌面整理 v1.1.0.0</span>
       <span>PolyForm Noncommercial 1.0.0 · 本页为产品介绍，界面演示仅供参考</span>
     </div>
   </div>
@@ -1097,7 +1103,7 @@ footer{position:relative;z-index:2;border-top:1px solid var(--line-soft);padding
     revBadge.textContent = on ? '整理层 · 运行中' : '系统桌面 · 原样';
     revStatus.classList.toggle('off', !on);
     revStatus.innerHTML = on
-      ? '系统图标已隐藏，分区面板接管显示 · <b>0 个文件被移动</b>'
+      ? '系统图标已隐藏，分区面板接管显示 · <b>桌面文件默认一个没动</b>'
       : '系统图标原样恢复，分区面板退出 · <b>桌面文件一个没动</b>';
   }
   revBtns.forEach(function(b){

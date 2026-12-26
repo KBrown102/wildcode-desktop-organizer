@@ -48,7 +48,7 @@ def default_config_path():
     return os.path.join(config_dir(), "config.json")
 
 
-def make_zone(zid, name, x=24, y=24, w=ZONE_W, h=280):
+def make_zone(zid, name, x=24, y=24, w=ZONE_W, h=280, kind="desktop", path="", cat=""):
     return {
         "id": zid,
         "name": name,
@@ -62,6 +62,9 @@ def make_zone(zid, name, x=24, y=24, w=ZONE_W, h=280):
         "view": "grid",       # grid | list
         "sort": "name",       # name | type | mtime | size
         "desc": False,
+        "kind": kind,         # desktop 桌面分区 | mapped 映射分区 | storage 收纳分区
+        "path": path,         # 映射 / 收纳分区绑定的真实文件夹
+        "cat": cat,           # 收纳分区的分类（doc/image/media/archive/other/installer）
     }
 
 
@@ -102,6 +105,19 @@ class Store:
         data.setdefault("assignments", {})
         data.setdefault("created_at", int(time.time()))
         data.setdefault("update", {"auto": True, "interval_hours": 24, "last_check": 0, "skipped": ""})
+        data.setdefault("storage", {})
+        storage = data["storage"]
+        if isinstance(storage, dict):
+            storage.setdefault("root", "")
+            storage.setdefault("enabled", False)
+            storage.setdefault("auto", False)
+            storage.setdefault("min_size_mb", 10)
+            storage.setdefault("kinds", ["doc", "image", "media", "archive", "installer", "other"])
+        for zone in data.get("zones", []):
+            if isinstance(zone, dict):
+                zone.setdefault("kind", "desktop")
+                zone.setdefault("path", "")
+                zone.setdefault("cat", "")
 
     def save(self):
         self._normalize()
@@ -197,11 +213,11 @@ class Store:
                 removed += 1
         return removed
 
-    def new_zone(self, name, x=None, y=None, w=ZONE_W, h=None):
+    def new_zone(self, name, x=None, y=None, w=ZONE_W, h=None, kind="desktop", path="", cat=""):
         zid = "c:" + uuid.uuid4().hex[:8]
         if x is None or y is None:
             x, y = self._free_spot(w, h or 250)
-        zone = make_zone(zid, name, x, y, w, h or 250)
+        zone = make_zone(zid, name, x, y, w, h or 250, kind=kind, path=path, cat=cat)
         self.zones.append(zone)
         return zone
 

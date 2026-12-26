@@ -6,10 +6,13 @@
 """
 
 APP_TITLE = "WildCode 桌面整理"
-__version__ = "1.0.2.1"
+__version__ = "1.1.0.0"
 APP_ID = "WildCodeDesktopOrganizer"
 PUBLISHER = "WildCode"
 APP_URL = "https://github.com/KBrown102/wildcode-desktop-organizer"
+WEBSITE_URL = "https://organizer.wildcode.cn"
+STUDIO_URL = "https://wildcode.club"
+FEEDBACK_EMAIL = "835311973@qq.com"
 # 内置更新源：留空则自动检查直接跳过；换仓库只改这一行
 DEFAULT_UPDATE_REPO = "KBrown102/wildcode-desktop-organizer"
 UPDATE_URL = "https://github.com/%s/releases"

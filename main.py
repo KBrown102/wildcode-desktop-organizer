@@ -50,6 +50,20 @@ def main():
     app.setApplicationVersion(appinfo.version_text())
     app.setOrganizationName(appinfo.PUBLISHER)
 
+    # 安装包卸载前调用：还原收纳到其他盘的文件 / 留快捷方式 / 写卸载说明 txt。
+    # 必须在单实例锁之前处理：卸载时旧版程序可能还开着，不能因为锁直接拒掉。
+    if "--uninstall-restore" in sys.argv:
+        try:
+            import logging
+            from organizer import storage_ui
+            storage_ui.run_uninstall_restore(silent="--silent" in sys.argv)
+            return 0
+        except Exception:  # noqa: BLE001
+            detail = traceback.format_exc()
+            import logging
+            logging.getLogger("wc_organizer").error("uninstall restore failed:\n%s", detail)
+            return 1
+
     lock = QLockFile(os.path.join(store_mod.config_dir(), "app.lock"))
     lock.setStaleLockTime(30000)
     if not lock.tryLock(0):

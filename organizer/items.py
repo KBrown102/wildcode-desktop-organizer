@@ -194,6 +194,7 @@ class DesktopItem:
     mtime: float = 0.0
     size: int = 0
     ext: str = ""
+    source: str = "desktop"  # desktop = 桌面项；folder = 映射 / 收纳分区里真实文件夹的项
 
 
 # 系统虚拟图标：它们不在桌面文件夹里，但系统桌面上默认能看到，这里用同样的方式补上
@@ -236,42 +237,59 @@ def _hidden_or_system(stat_result):
     return bool(attrs & 0x2) or bool(attrs & 0x4)  # FILE_ATTRIBUTE_HIDDEN / SYSTEM
 
 
+def user_desktop_dir():
+    """用户自己的桌面目录（不包含公共桌面）。"""
+    return _shell_folder(CSIDL_DESKTOPDIRECTORY, os.path.join(os.path.expanduser("~"), "Desktop"))
+
+
+def _scan_dir(folder, prefix="", source="desktop", show_system=False):
+    items = []
+    snap = []
+    try:
+        entries = list(os.scandir(folder))
+    except OSError:
+        return items, tuple(snap)
+    for entry in entries:
+        name = entry.name
+        low = name.lower()
+        if low == "desktop.ini" or low.startswith("~$") or name.startswith("."):
+            continue
+        try:
+            st = entry.stat(follow_symlinks=False)
+        except OSError:
+            continue
+        if _hidden_or_system(st):
+            continue
+        try:
+            is_dir = entry.is_dir()
+        except OSError:
+            is_dir = False
+        path = entry.path
+        key = prefix + os.path.normcase(os.path.abspath(path))
+        display = name
+        if not is_dir and low.endswith((".lnk", ".url")):
+            display = name[:-4]
+        kind = classify_path(path, is_dir)
+        ext = "" if is_dir else os.path.splitext(name)[1].lower().lstrip(".")
+        items.append(DesktopItem(
+            key=key, path=path, name=display, kind=kind, is_dir=is_dir,
+            mtime=st.st_mtime, size=0 if is_dir else st.st_size, ext=ext,
+            source=source,
+        ))
+        snap.append((key, int(st.st_mtime_ns), st.st_size, is_dir))
+    snap.sort()
+    items.sort(key=lambda it: it.name.casefold())
+    return items, tuple(snap)
+
+
 def scan_desktop(show_system=True):
     """扫描桌面，返回 (items, snapshot)。snapshot 用来判断桌面有没有变化。"""
     items = []
     snap = []
     for folder in desktop_dirs():
-        try:
-            entries = list(os.scandir(folder))
-        except OSError:
-            continue
-        for entry in entries:
-            name = entry.name
-            low = name.lower()
-            if low == "desktop.ini" or low.startswith("~$") or name.startswith("."):
-                continue
-            try:
-                st = entry.stat(follow_symlinks=False)
-            except OSError:
-                continue
-            if _hidden_or_system(st):
-                continue
-            try:
-                is_dir = entry.is_dir()
-            except OSError:
-                is_dir = False
-            path = entry.path
-            key = os.path.normcase(os.path.abspath(path))
-            display = name
-            if not is_dir and low.endswith((".lnk", ".url")):
-                display = name[:-4]
-            kind = classify_path(path, is_dir)
-            ext = "" if is_dir else os.path.splitext(name)[1].lower().lstrip(".")
-            items.append(DesktopItem(
-                key=key, path=path, name=display, kind=kind, is_dir=is_dir,
-                mtime=st.st_mtime, size=0 if is_dir else st.st_size, ext=ext,
-            ))
-            snap.append((key, int(st.st_mtime_ns), st.st_size, is_dir))
+        part, part_snap = _scan_dir(folder, prefix="", source="desktop", show_system=True)
+        items.extend(part)
+        snap.extend(part_snap)
 
     if show_system:
         for key, name, csidl, shell in VIRTUAL_SPECS:
@@ -284,6 +302,17 @@ def scan_desktop(show_system=True):
     snap.sort()
     items.sort(key=lambda it: it.name.casefold())
     return items, tuple(snap)
+
+
+def scan_folder(folder):
+    """扫描一个真实文件夹的顶层内容（映射分区 / 收纳分区用）。
+
+    key 统一加 "f:" 前缀，避免和桌面项的 key（绝对路径小写）撞车。
+    文件夹不存在时返回空列表，调用方根据 os.path.isdir 判断「盘掉线 / 文件夹没了」。
+    """
+    if not folder or not os.path.isdir(folder):
+        return [], ()
+    return _scan_dir(folder, prefix="f:", source="folder", show_system=False)
 
 
 # ---------------------------------------------------------------------------

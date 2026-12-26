@@ -13,6 +13,7 @@ from __future__ import annotations
 import ctypes
 import ctypes.wintypes as wt
 import logging
+import os
 
 from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import (
@@ -22,6 +23,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QLineEdit, QMenu, QPushButton, QSlider, QVBoxLayout, QWidget
 
 from . import shellmenu
+from . import storage
 from . import store as store_mod
 from . import theme as theme_mod
 from . import win32desk
@@ -202,12 +204,7 @@ class IconView(QWidget):
             font.setPixelSize(max(11, st["font"] - 1))
             painter.setFont(font)
             painter.setPen(qcolor(st["muted"], 170))
-            if self.panel.zone.get("locked"):
-                hint = "空分区"
-            elif str(self.panel.zone.get("id", "")).startswith("c:"):
-                hint = "把桌面图标拖进来"
-            else:
-                hint = "暂时没有这类项"
+            hint = self.panel.empty_hint()
             painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, hint)
             return
 
@@ -414,6 +411,7 @@ class ZonePanel(QWidget):
         self._drop_active = False
         self._rename_edit = None
         self._style_dialog = None
+        self.missing = False  # 映射 / 收纳分区绑定的盘或文件夹是否不在了
 
         self.setAcceptDrops(True)
         self.setMouseTracking(True)
@@ -477,6 +475,29 @@ class ZonePanel(QWidget):
         self._layout_children()
 
     # ---- 数据 ----
+    def empty_hint(self):
+        """空分区 / 掉盘时面板中央显示的提示。"""
+        zone = self.zone
+        if zone.get("locked"):
+            return "空分区"
+        if storage.is_folder_zone(zone):
+            if self.missing:
+                path = storage.zone_path(zone)
+                drive = storage.drive_tag(path)
+                try:
+                    drive_ok = bool(drive) and os.path.isdir(drive.rstrip("\\/") + "\\")
+                except OSError:
+                    drive_ok = False
+                if drive and not drive_ok:
+                    return "%s 未连接" % drive
+                return "文件夹不在了"
+            if storage.is_storage_zone(zone):
+                return "把桌面文件拖进来，会搬到这里"
+            return "文件夹是空的"
+        if str(zone.get("id", "")).startswith("c:"):
+            return "把桌面图标拖进来"
+        return "暂时没有这类项"
+
     def set_items(self, items):
         self.items = list(items)
         self._apply_filter()
@@ -851,11 +872,11 @@ class ZonePanel(QWidget):
         mime = event.mimeData()
         if mime.hasFormat(MIME_ITEM):
             key = bytes(mime.data(MIME_ITEM)).decode("utf-8", "ignore")
-            self.overlay.assign_item_to_zone(key, self.zone["id"])
+            self.overlay.drop_item_to_zone(key, self.zone["id"])
             event.acceptProposedAction()
         elif mime.hasUrls():
             paths = [u.toLocalFile() for u in mime.urls() if u.isLocalFile()]
-            self.overlay.assign_paths_to_zone(paths, self.zone["id"])
+            self.overlay.drop_paths_to_zone(paths, self.zone["id"])
             event.acceptProposedAction()
 
     # ---- 菜单 ----
@@ -863,12 +884,18 @@ class ZonePanel(QWidget):
         """右键图标：弹系统原版菜单（Shell IContextMenu），末尾追加本工具自己的几项。"""
         overlay = self.overlay
         store = overlay.store
-        zones = [{"id": z["id"], "name": z["name"]} for z in store.zones]
-        current = store.zone_for(item.key, item.kind)
+        folder_item = getattr(item, "source", "desktop") == "folder"
+        if item.virtual:
+            # 系统图标不能搬进文件夹分区，别把它们列出来误导
+            zones = [{"id": z["id"], "name": z["name"]} for z in store.zones if not storage.is_folder_zone(z)]
+        else:
+            zones = [{"id": z["id"], "name": z["name"]} for z in store.zones]
+        current = self.zone["id"] if folder_item else store.zone_for(item.key, item.kind)
         try:
             result = shellmenu.show_menu(
                 int(overlay.winId()), item, global_pos.x(), global_pos.y(),
-                zones=zones, current_zone=current, can_reset=item.key in store.assignments)
+                zones=zones, current_zone=current,
+                can_reset=(not folder_item) and item.key in store.assignments)
         except Exception:  # noqa: BLE001
             log.exception("native item menu failed")
             result = ("fallback", None)
@@ -876,7 +903,7 @@ class ZonePanel(QWidget):
             return
         action, value = result
         if action == "zone":
-            overlay.assign_item_to_zone(item.key, value)
+            overlay.assign_or_move_item(item, value)
         elif action == "reset":
             overlay.reset_item(item.key)
         elif action == "refresh":
@@ -905,15 +932,18 @@ class ZonePanel(QWidget):
 
         move_menu = menu.addMenu("移到分区")
         move_menu.setStyleSheet(MENU_QSS)
-        current = overlay.store.zone_for(item.key, item.kind)
+        folder_item = getattr(item, "source", "desktop") == "folder"
+        current = self.zone["id"] if folder_item else overlay.store.zone_for(item.key, item.kind)
         for z in overlay.store.zones:
+            if item.virtual and storage.is_folder_zone(z):
+                continue
             act = QAction(z["name"], move_menu)
             act.setCheckable(True)
             act.setChecked(z["id"] == current)
-            act.triggered.connect(lambda _checked=False, zid=z["id"], it=item: overlay.assign_item_to_zone(it.key, zid))
+            act.triggered.connect(lambda _checked=False, zid=z["id"], it=item: overlay.assign_or_move_item(it, zid))
             move_menu.addAction(act)
 
-        if item.key in overlay.store.assignments:
+        if (not folder_item) and item.key in overlay.store.assignments:
             act_reset = QAction("放回自动分类", menu)
             act_reset.triggered.connect(lambda: overlay.reset_item(item.key))
             menu.addAction(act_reset)
@@ -927,6 +957,13 @@ class ZonePanel(QWidget):
     def show_header_menu(self, global_pos):
         overlay = self.overlay
         menu = styled_menu(self)
+
+        if storage.is_folder_zone(self.zone):
+            act_open_dir = QAction("打开文件夹位置", menu)
+            act_open_dir.setEnabled(not self.missing)
+            act_open_dir.triggered.connect(lambda: overlay.open_zone_folder(self.zone["id"]))
+            menu.addAction(act_open_dir)
+            menu.addSeparator()
 
         act_rename = QAction("重命名分区", menu)
         act_rename.setEnabled(not self.zone.get("locked"))
@@ -979,6 +1016,13 @@ class ZonePanel(QWidget):
         act_new = QAction("新建分区", menu)
         act_new.triggered.connect(lambda: overlay.new_zone())
         menu.addAction(act_new)
+        act_map = QAction("映射文件夹为分区…", menu)
+        act_map.triggered.connect(lambda: overlay.map_folder_dialog())
+        menu.addAction(act_map)
+        act_store = QAction("把桌面文件收纳到其他盘…" if not storage.conf(overlay.store).get("enabled")
+                            else "收纳设置与整理…", menu)
+        act_store.triggered.connect(lambda: overlay.open_storage_wizard())
+        menu.addAction(act_store)
 
         act_del = QAction("删除这个分区", menu)
         act_del.setEnabled(len(overlay.store.zones) > 1)
@@ -1227,6 +1271,8 @@ class OverlayWindow(QWidget):
         self.app = app_controller
         self.screen = screen
         self.items = []
+        self.folder_items = {}
+        self.folder_missing = {}
         self.panels = {}
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
@@ -1298,8 +1344,12 @@ class OverlayWindow(QWidget):
         for panel in self.panels.values():
             panel.refresh_style()
 
-    def set_items(self, items):
+    def set_items(self, items, folder_items=None, folder_missing=None):
         self.items = items
+        if folder_items is not None:
+            self.folder_items = folder_items
+        if folder_missing is not None:
+            self.folder_missing = folder_missing
         self.refresh_panels()
 
     def refresh_panels(self):
@@ -1310,7 +1360,13 @@ class OverlayWindow(QWidget):
             if zid in grouped:
                 grouped[zid].append(item)
         for zid, panel in self.panels.items():
-            panel.set_items(sort_items(grouped[zid], panel.zone))
+            zone = panel.zone
+            if storage.is_folder_zone(zone):
+                panel.missing = bool(self.folder_missing.get(zid))
+                panel.set_items(sort_items(self.folder_items.get(zid, []), zone))
+            else:
+                panel.missing = False
+                panel.set_items(sort_items(grouped[zid], panel.zone))
 
     # ---- 给面板用的入口 ----
     def open_item(self, item):
@@ -1327,6 +1383,24 @@ class OverlayWindow(QWidget):
 
     def assign_paths_to_zone(self, paths, zid):
         self.app.assign_paths(paths, zid)
+
+    def drop_item_to_zone(self, key, zid):
+        self.app.handle_item_drop(key, zid)
+
+    def drop_paths_to_zone(self, paths, zid):
+        self.app.handle_paths_drop(paths, zid)
+
+    def assign_or_move_item(self, item, zid):
+        self.app.handle_zone_action(item, zid)
+
+    def open_zone_folder(self, zid):
+        self.app.open_zone_folder(zid)
+
+    def map_folder_dialog(self):
+        self.app.pick_mapped_folder()
+
+    def open_storage_wizard(self):
+        self.app.open_storage_wizard()
 
     def reset_item(self, key):
         self.app.reset_item(key)

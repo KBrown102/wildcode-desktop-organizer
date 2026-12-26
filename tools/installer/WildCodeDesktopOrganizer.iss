@@ -76,6 +76,31 @@ Filename: "{app}\{#MyAppExeName}"; Description: "立即运行 {#MyAppName}"; Fla
 ; 自动更新走静默安装（/SILENT）时没有勾选项，装完直接拉起新版本
 Filename: "{app}\{#MyAppExeName}"; Flags: nowait; Check: WizardSilent
 
+[UninstallRun]
+; 卸载前先让程序处理「之前收纳到其他盘的文件」：按剩余空间搬回桌面 / 只在桌面放快捷方式，
+; 完成后往桌面写一份卸载说明 txt。是否静默由程序自己看父进程命令行（/SILENT /VERYSILENT），
+; 覆盖升级 / 自动更新时新安装器放了升级标记（见 [Code]），程序看到标记会直接跳过。
+Filename: "{app}\{#MyAppExeName}"; Parameters: "--uninstall-restore"; Flags: waituntilterminated skipifdoesntexist; RunOnceId: "WcOrgUninstallRestore"
+
 [UninstallDelete]
-; 只清程序目录里的运行日志；配置目录 %APPDATA%\WildCodeDesktopOrganizer 保留
+; 只清程序目录里的运行日志；配置目录 %APPDATA%\WildCodeDesktopOrganizer 保留；
+; 收纳根目录（比如 F:\WildCode 桌面收纳）和里面的文件、收纳记录永远不删。
 Type: files; Name: "{app}\*.log"
+
+[Code]
+function UpgradeFlagPath(): String;
+begin
+  Result := AddBackslash(GetEnv('TEMP')) + 'WildCodeDesktopOrganizer.upgrade.flag';
+end;
+
+function InitializeSetup(): Boolean;
+begin
+  // 安装器一起来就放标记：被它顺手调起的旧卸载器看到标记就只清程序，不做卸载后事
+  SaveStringToFile(UpgradeFlagPath(), 'upgrade', False);
+  Result := True;
+end;
+
+procedure DeinitializeSetup();
+begin
+  DeleteFile(UpgradeFlagPath());
+end;

@@ -38,6 +38,8 @@ HIDDEN_IMPORTS = [
     "organizer.app",
     "organizer.appinfo",
     "organizer.items",
+    "organizer.storage",
+    "organizer.storage_ui",
     "organizer.store",
     "organizer.theme",
     "organizer.update_ui",
