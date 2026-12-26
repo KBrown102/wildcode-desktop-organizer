@@ -131,6 +131,7 @@ def pyinstaller_args(mode):
         "--noconfirm", "--clean", "--windowed",
         "--name", APP_NAME,
         "--icon", os.path.join(ROOT, "assets", "app.ico"),
+        "--add-data", os.path.join(ROOT, "assets") + os.pathsep + "assets",
         "--version-file", os.path.join(TOOLS, "version_info.txt"),
         "--distpath", dist_dir(),
         "--workpath", os.path.join(ROOT, "build"),

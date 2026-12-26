@@ -27,23 +27,39 @@ log = logging.getLogger("wc_organizer")
 APP_TITLE = appinfo.APP_TITLE
 
 
+def _asset_path(*parts):
+    """开发态取仓库根，PyInstaller 冻结后取解包目录（assets 已通过 --add-data 打进包）。"""
+    base = getattr(sys, "_MEIPASS", None)
+    if not base:
+        base = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(base, *parts)
+
+
 def make_tray_icon():
+    """托盘 / 窗口共用图标：优先读随包的 assets/app.ico（黑金代码框 + 白色四格）。"""
+    icon = QIcon(_asset_path("assets", "app.ico"))
+    if not icon.isNull():
+        return icon
+
+    # 兜底：app.ico 丢了也不画回旧蓝紫图标，临时画一个深墨底 + 金边 + 四白格
     pm = QPixmap(64, 64)
     pm.fill(Qt.GlobalColor.transparent)
     p = QPainter(pm)
     p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
     path = QPainterPath()
-    path.addRoundedRect(5, 5, 54, 54, 14, 14)
-    grad = QLinearGradient(0, 0, 64, 64)
-    grad.setColorAt(0.0, QColor("#5b8cff"))
-    grad.setColorAt(1.0, QColor("#7c5cff"))
+    path.addRoundedRect(4, 4, 56, 56, 14, 14)
+    grad = QLinearGradient(2, 2, 62, 62)
+    grad.setColorAt(0.0, QColor("#272C39"))
+    grad.setColorAt(1.0, QColor("#0E1118"))
     p.fillPath(path, grad)
+    p.setPen(QPen(QColor("#E5B654"), 1.4))
+    p.drawPath(path)
     p.setPen(Qt.PenStyle.NoPen)
-    p.setBrush(QColor(255, 255, 255, 235))
+    p.setBrush(QColor(255, 255, 255, 242))
     for cx, cy in ((18, 18), (34, 18), (18, 34), (34, 34)):
         cell = QPainterPath()
         cell.addRoundedRect(cx, cy, 12, 12, 3, 3)
-        p.fillPath(cell, QColor(255, 255, 255, 235))
+        p.fillPath(cell, QColor(255, 255, 255, 242))
     p.end()
     return QIcon(pm)
 
