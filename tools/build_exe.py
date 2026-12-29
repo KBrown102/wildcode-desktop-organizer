@@ -103,7 +103,7 @@ def portable_path(version=None):
 
 def installer_path(version=None):
     version = version or read_version()
-    return os.path.join(dist_dir(), "WildCode-Desktop-Organizer-Setup-%s.exe" % version)
+    return os.path.join(dist_dir(), "WildCode-DesktopOrganizer-Setup-%s.exe" % version)
 
 
 def kill_running():

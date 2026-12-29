@@ -4,7 +4,7 @@
 前置：python tools\\build_exe.py --mode onedir 产出 dist\\WildCodeDesktopOrganizer\\
     python tools\\build_installer.py
 
-产物：dist\\WildCode-Desktop-Organizer-Setup-<版本>.exe（免 UAC，默认装到用户程序目录，
+产物：dist\\WildCode-DesktopOrganizer-Setup-<版本>.exe（免 UAC，默认装到用户程序目录，
 带开始菜单、可选桌面图标、控制面板卸载项；用户配置在 %APPDATA%\\WildCodeDesktopOrganizer，卸载不删）。
 
 需要 Inno Setup 6 的 ISCC.exe：依次找

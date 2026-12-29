@@ -2,7 +2,7 @@
 
 Windows 桌面图标分区整理工具：把系统桌面图标藏起来，改在桌面层用半透明分区面板显示，按类型自动归类，可拖动、可搜索、可折叠。默认不碰桌面文件；需要时也可以建「映射分区」把某个文件夹当分区显示，或开「收纳分区」把桌面大文件真搬到其他盘，卸载前自动处理还原。
 
-纯本地 Python（PySide6）+ Win32 原生调用，不登录、无广告、没有会员、不收费；除了检查更新和下载升级包会访问 GitHub / 阿里云 OSS 镜像，不主动联网。界面和交互按自己想要的用法设计，代码自己写，没有照搬其他桌面整理软件。当前版本 **v1.2.0.0**。开源协议 **PolyForm Noncommercial 1.0.0**：可以自由使用和修改，不可商用，详见下方[开源协议](#开源协议)。
+纯本地 Python（PySide6）+ Win32 原生调用，不登录、无广告、没有会员、不收费；除了检查更新和下载升级包会访问 GitHub / 阿里云 OSS 镜像，不主动联网。界面和交互按自己想要的用法设计，代码自己写，没有照搬其他桌面整理软件。当前版本 **v1.2.1.0**。开源协议 **PolyForm Noncommercial 1.0.0**：可以自由使用和修改，不可商用，详见下方[开源协议](#开源协议)。
 
 ## 官网
 
@@ -90,7 +90,7 @@ UPDATE_URL = "https://github.com/%s/releases"
 
 便携版自替换时，拉起 bat 的环境和 bat 自己都会先清掉 PyInstaller 注入的 `_PYI_*` / `_MEIPASS*` 变量，并带上 `PYINSTALLER_RESET_ENVIRONMENT=1`。不清的话，新 exe 的引导器会以为自己是旧进程解包出来的子进程，去复用旧进程的 `%TEMP%\_MEIxxxx` 解包目录；旧进程一退出那个目录就被删掉，新 exe 启动就弹 `Failed to load Python DLL ... python312.dll`（v1.0.1.0 及更早的便携版踩过这个坑，已在 v1.0.1.1 修复）。
 
-下载：`urllib` 流式写 `.part` 到 `%APPDATA%\WildCodeDesktopOrganizer\cache\updates\`。安装包原始地址在 GitHub 域名下时，优先改从阿里云 OSS 镜像 `https://wildcode-img.oss-cn-chengdu.aliyuncs.com/downloads/organizer/<文件名>` 下载，镜像不可用再回退 GitHub Release 原地址；单次读超时 60 秒，断流保留 `.part` 并带 `Range` 自动续传重试（镜像最多 2 次、GitHub 最多 5 次）。下完核对文件大小与 release 资产里的 sha256 摘要，两项都对才改成正式文件名；最终失败保留 `.part` 供下次续传。下载过程有进度对话框，可取消。
+下载：`urllib` 流式写 `.part` 到 `%APPDATA%\WildCodeDesktopOrganizer\cache\updates\`。安装包原始地址在 GitHub 域名下时，优先改从阿里云 OSS 镜像 `https://wildcode-downloads.oss-cn-chengdu.aliyuncs.com/organizer/<文件名>` 下载，镜像不可用再回退 GitHub Release 原地址；单次读超时 60 秒，断流保留 `.part` 并带 `Range` 自动续传重试（镜像最多 2 次、GitHub 最多 5 次）。下完核对文件大小与 release 资产里的 sha256 摘要，两项都对才改成正式文件名；最终失败保留 `.part` 供下次续传。下载过程有进度对话框，可取消。
 
 自测（本地假 GitHub API + 假安装包，不联网）：
 
@@ -119,7 +119,7 @@ run.bat
 | --- | --- | --- |
 | 便携版（PyInstaller `--onefile`） | `dist\WildCode-DesktopOrganizer-<版本>-portable.exe` | 单文件双击即用；也是便携版自动更新要下载的文件 |
 | 目录版（PyInstaller `--onedir`） | `dist\WildCodeDesktopOrganizer\WildCodeDesktopOrganizer.exe` | 安装包的原料；启动快，没有 `%TEMP%\_MEIxxxx` 解压目录 |
-| 安装包（Inno Setup 6） | `dist\WildCode-Desktop-Organizer-Setup-<版本>.exe` | 正式安装版，免 UAC，默认装到用户程序目录，带开始菜单、可选桌面图标、控制面板卸载项 |
+| 安装包（Inno Setup 6） | `dist\WildCode-DesktopOrganizer-Setup-<版本>.exe` | 正式安装版，免 UAC，默认装到用户程序目录，带开始菜单、可选桌面图标、控制面板卸载项 |
 
 工具与命令：
 
@@ -145,10 +145,19 @@ release.bat --skip-build --publish   :: 不重新打包，只发布 dist 里现�
 - 凭据：环境变量 `GH_TOKEN` / `GITHUB_TOKEN`，没有就找本机 git 凭据（`git credential fill host=github.com`）。
 - 仓库不存在时用 token 账号新建公开仓库；提交 `v<版本>`、打同名附注 tag、推送 `main` + tag。
 - Release 标题 `WildCode 桌面整理 v<版本>`，正文取 `RELEASE_NOTES.md` 里 `## v<版本>` 那一段（原样显示在客户端更新弹窗里）；先建草稿、传完资产再转正式版。
-- 上传资产：`WildCode-Desktop-Organizer-Setup-<版本>.exe`、`WildCode-DesktopOrganizer-<版本>-portable.exe`、`SHA256SUMS-<版本>.txt`。**安装包文件名必须带 `Setup`、便携版必须带 `portable`**，客户端靠这两个词挑资产。
+- 上传资产：`WildCode-DesktopOrganizer-Setup-<版本>.exe`、`WildCode-DesktopOrganizer-<版本>-portable.exe`、`SHA256SUMS-<版本>.txt`。**安装包文件名必须带 `Setup`、便携版必须带 `portable`**，客户端靠这两个词挑资产。
 - 同名同版本的 Release 已是最新时默认拒绝重发（旧客户端不会把它当新版本），只能升版本号；补传资产加 `--allow-same-tag`。
 - 发布后自动轮询 `releases/latest`，核对 tag 与每个资产的名称 / 大小 / digest 才报成功。
-- 国内 OSS 镜像：每次发版把安装包、便携版和 `SHA256SUMS-<版本>.txt` 按同名文件上传到 `wildcode-img` 桶的 `downloads/organizer/` 并设公共读；自动更新先走镜像，镜像不可用再回退 GitHub。官网下载按钮指向 OSS 镜像，`.github/workflows/check-site-release.yml` 同时接受 GitHub 或 OSS 链接。
+- 国内 OSS 镜像：每次发版把安装包、便携版和 `SHA256SUMS-<版本>.txt` 按同名文件上传到 `wildcode-downloads` 桶的 `organizer/` 并设公共读；自动更新先走镜像，镜像不可用再回退 GitHub。官网下载按钮指向 OSS 镜像，`.github/workflows/check-site-release.yml` 同时接受 GitHub 或 OSS 链接。
+
+### v1.2.1.0 发版记录
+
+| 产物 | 字节 | sha256 |
+| --- | --- | --- |
+| `dist\WildCode-DesktopOrganizer-Setup-1.2.1.0.exe`（安装包，33.4 MB） | 35,059,616 | `2b53c37f8f80e369dbd05872a7bb5d5c2cce51dbb97b8d32db046235116bb04b` |
+| `dist\WildCode-DesktopOrganizer-1.2.1.0-portable.exe`（便携版，47.6 MB） | 49,962,672 | `b40d76820689df66525563cb5ec9875537dfb7583652a971ec14dbccdc87d51c` |
+
+主窗口按钮统一 26×24 / 间距 2px / 圆角 7px；设置页与托盘菜单新增「关闭窗口时收进托盘」开关和首次收起气泡；托盘菜单顺序对齐系列；自动更新镜像切到 `wildcode-downloads/organizer/`；安装包改名 `WildCode-DesktopOrganizer-Setup-<版本>.exe`，便携版 `WildCode-DesktopOrganizer-<版本>-portable.exe`。
 
 ### v1.2.0.0 发版记录
 

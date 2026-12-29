@@ -64,7 +64,7 @@ PAYLOAD_NEW = {
     "html_url": "https://github.com/test/repo/releases/tag/v" + VERSION,
     "published_at": "2026-12-25T10:00:00Z",
     "assets": [
-        {"name": "WildCode-Desktop-Organizer-Setup-%s.exe" % VERSION, "size": len(INSTALLER),
+        {"name": "WildCode-DesktopOrganizer-Setup-%s.exe" % VERSION, "size": len(INSTALLER),
          "browser_download_url": "/dl/setup", "digest": sha(INSTALLER)},
         {"name": "WildCode-DesktopOrganizer-%s-portable.exe" % VERSION, "size": len(PORTABLE),
          "browser_download_url": "/dl/portable", "digest": sha(PORTABLE)},
@@ -174,12 +174,12 @@ def main():
 
     # ---------------- 资产挑选 ----------------
     assets = PAYLOAD_NEW["assets"] + [
-        {"name": "WildCode-Desktop-Organizer-Setup-1.2.0.0.exe.sha256", "size": 1, "browser_download_url": "/x"},
+        {"name": "WildCode-DesktopOrganizer-Setup-1.2.0.0.exe.sha256", "size": 1, "browser_download_url": "/x"},
         {"name": "other-tool-setup.exe", "size": 1, "browser_download_url": "/y"},
         {"name": "WildCodeDesktopOrganizer-portable.exe", "size": 1, "browser_download_url": "/z"},
     ]
     picked = updater.pick_installer(assets)
-    check("pick_installer 挑中 Setup 安装包", picked and picked["name"].startswith("WildCode-Desktop-Organizer-Setup-"), picked and picked["name"])
+    check("pick_installer 挑中 Setup 安装包", picked and picked["name"].startswith("WildCode-DesktopOrganizer-Setup-"), picked and picked["name"])
     port_picked = updater.pick_portable(assets)
     check("pick_portable 挑中 portable", port_picked and "portable" in port_picked["name"], port_picked and port_picked["name"])
     check("pick_installer 排除 portable / 校验文件", updater.pick_installer([assets[-1], assets[3]]) is None)

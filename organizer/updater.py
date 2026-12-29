@@ -46,7 +46,7 @@ DOWNLOAD_TIMEOUT = 60
 DOWNLOAD_RETRIES = 4
 RETRY_BACKOFF = 0.8
 # 国内下载镜像：安装包与便携版按同名文件放 OSS downloads/organizer/；镜像 404 或连不上时自动回退 GitHub
-DOWNLOAD_MIRROR = "https://wildcode-img.oss-cn-chengdu.aliyuncs.com/downloads/organizer/%s"
+DOWNLOAD_MIRROR = "https://wildcode-downloads.oss-cn-chengdu.aliyuncs.com/organizer/%s"
 
 # 内置源；测试或不带内置源的环境可以置空
 DEFAULT_REPO = appinfo.DEFAULT_UPDATE_REPO
