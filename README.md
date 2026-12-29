@@ -148,6 +148,18 @@ release.bat --skip-build --publish   :: 不重新打包，只发布 dist 里现�
 - 同名同版本的 Release 已是最新时默认拒绝重发（旧客户端不会把它当新版本），只能升版本号；补传资产加 `--allow-same-tag`。
 - 发布后自动轮询 `releases/latest`，核对 tag 与每个资产的名称 / 大小 / digest 才报成功。
 
+### v1.1.1.1 发版记录
+
+| 产物 | 字节 | sha256 |
+| --- | --- | --- |
+| `dist\WildCode-Desktop-Organizer-Setup-1.1.1.1.exe`（安装包，33.4 MB） | 35,033,120 | `0d84d319994ee33b8282e923b83ebc560124a37650600fbe5f1b96eb6e39569a` |
+| `dist\WildCodeDesktopOrganizer-1.1.1.1-portable.exe`（便携版，47.6 MB） | 49,935,104 | `19bebad8736d1f3462769b59f9843033e432f14bfe4df0567550368a8981db64` |
+| `dist\WildCodeDesktopOrganizer\WildCodeDesktopOrganizer.exe`（目录版主 exe） | 2,175,664 | —（目录整体不进 Release） |
+
+三份 exe 都盖了 `CN=WildCode` 签名（`Get-AuthenticodeSignature` 为 Valid），`FileVersion` 1.1.1.1。新增桌面图标守护：主程序异常退出或被强杀时，后台守护进程约半秒内把系统桌面图标恢复显示；正常退出时主动停掉守护进程。
+
+发布地址：<https://github.com/KBrown102/wildcode-desktop-organizer/releases/tag/v1.1.1.1>
+
 ### v1.1.1.0 发版记录
 
 | 产物 | 字节 | sha256 |
