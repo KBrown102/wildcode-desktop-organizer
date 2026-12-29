@@ -101,6 +101,9 @@ class Store:
         data.setdefault("active", True)
         data.setdefault("theme", theme_mod.DEFAULT_THEME)
         data.setdefault("show_system", True)
+        data.setdefault("snap", True)
+        if not isinstance(data.get("snap"), bool):
+            data["snap"] = True
         data.setdefault("zones", [])
         data.setdefault("assignments", {})
         data.setdefault("created_at", int(time.time()))
@@ -158,6 +161,15 @@ class Store:
     @show_system.setter
     def show_system(self, value):
         self.data["show_system"] = bool(value)
+
+    @property
+    def snap(self):
+        """拖动 / 缩放分区时是否自动对齐吸附其他分区和屏幕边缘。"""
+        return bool(self.data.get("snap", True))
+
+    @snap.setter
+    def snap(self, value):
+        self.data["snap"] = bool(value)
 
     @property
     def theme_id(self):

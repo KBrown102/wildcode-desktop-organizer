@@ -25,7 +25,7 @@ if BASE not in sys.path:
 # 自检不起自动更新检查（不联网、不弹更新对话框）
 os.environ["WC_ORGANIZER_NO_UPDATE"] = "1"
 
-from PySide6.QtCore import QEvent, QPoint, QPointF, Qt, QTimer
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, Qt, QTimer
 from PySide6.QtGui import QMouseEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
@@ -33,7 +33,7 @@ from PySide6.QtWidgets import QApplication
 from organizer import items as items_mod
 from organizer import shellmenu, storage, storage_ui, store as store_mod, theme as theme_mod, win32desk
 from organizer.app import OrganizerApp
-from organizer.widgets import HEADER_H, ZoneStyleDialog
+from organizer.widgets import HEADER_H, ZoneStyleDialog, snap_position, snap_size
 
 
 def _lnk_target(lnk_path):
@@ -577,7 +577,30 @@ def _tests():
     store.save()
     p_prog.update()
 
+    # ---------- 自动对齐吸附（纯函数 + 实际拖动） ----------
+    snap_bounds = QRect(0, 0, 1920, 1040)
+    snap_others = [QRect(500, 300, 300, 200)]
+    sx, sy, gv, gh = snap_position(6, 4, 200, 150, snap_others, snap_bounds)
+    check("吸附：拖近屏幕左边/上边自动贴边并给参考线",
+          (sx, sy, gv, gh) == (0, 0, 0, 0), (sx, sy, gv, gh))
+    sx, sy, gv, gh = snap_position(505, 310, 200, 150, snap_others, snap_bounds)
+    check("吸附：靠近其它分区时左边缘 / 上边缘对齐",
+          (sx, sy, gv, gh) == (500, 300, 500, 300), (sx, sy, gv, gh))
+    sx, sy, gv, gh = snap_position(806, 600, 200, 150, snap_others, snap_bounds)
+    check("吸附：靠近其它分区右边自动贴边相邻",
+          (sx, sy, gv, gh) == (800, 600, 800, None), (sx, sy, gv, gh))
+    sx, sy, gv, gh = snap_position(520, 600, 200, 150, snap_others, snap_bounds)
+    check("吸附：超出阈值不硬吸", (sx, sy, gv, gh) == (520, 600, None, None), (sx, sy, gv, gh))
+    nw, nh, gv, gh = snap_size(100, 100, 1815, 150, snap_others, snap_bounds)
+    check("缩放吸附：右下角靠近屏幕右边缘自动贴齐",
+          (nw, nh, gv, gh) == (1820, 150, 1920, None), (nw, nh, gv, gh))
+    nw, nh, gv, gh = snap_size(100, 100, 396, 196, snap_others, snap_bounds)
+    check("缩放吸附：右边缘 / 下边缘对齐其它分区边缘",
+          (nw, nh, gv, gh) == (400, 200, 500, 300), (nw, nh, gv, gh))
+    check("吸附默认开启且写入配置", store.snap is True and "snap" in store.data)
+
     # ---------- 拖动分区 ----------
+    store.data["snap"] = False  # 先验证精确位移，再单独测吸附
     ox, oy = p_prog.zone["x"], p_prog.zone["y"]
     start = QPoint(60, 18)
     gp = p_prog.mapToGlobal(start)
@@ -608,6 +631,52 @@ def _tests():
     check("拖右下角改分区大小", (p_prog.zone["w"], p_prog.zone["h"]) == (ow - 30, oh + 40),
           (p_prog.zone["w"], p_prog.zone["h"]))
     # 还原
+    p_prog.zone.update({"x": ox, "y": oy, "w": ow, "h": oh})
+    p_prog.apply_geometry()
+    store.save()
+
+    # ---------- 实际拖动：吸附 + 参考线 + Alt 临时关闭 ----------
+    store.data["snap"] = True
+
+    def _drag_header_to(target_x, target_y, modifiers=Qt.KeyboardModifier.NoModifier):
+        start_pos = QPoint(60, 18)
+        gp = p_prog.mapToGlobal(start_pos)
+        dx, dy = target_x - p_prog.zone["x"], target_y - p_prog.zone["y"]
+        QApplication.sendEvent(p_prog, QMouseEvent(
+            QEvent.Type.MouseButtonPress, QPointF(start_pos), QPointF(gp),
+            Qt.MouseButton.LeftButton, Qt.MouseButton.LeftButton, modifiers))
+        mpos = start_pos + QPoint(dx, dy)
+        mgp = gp + QPoint(dx, dy)
+        QApplication.sendEvent(p_prog, QMouseEvent(
+            QEvent.Type.MouseMove, QPointF(mpos), QPointF(mgp),
+            Qt.MouseButton.NoButton, Qt.MouseButton.LeftButton, modifiers))
+        guided = (list(overlay.guides._v), list(overlay.guides._h))
+        QApplication.sendEvent(p_prog, QMouseEvent(
+            QEvent.Type.MouseButtonRelease, QPointF(mpos), QPointF(mgp),
+            Qt.MouseButton.LeftButton, Qt.MouseButton.NoButton, modifiers))
+        return guided
+
+    # 临时屏蔽其它分区，避免它们的中线吸附离得更近，保证这里精确验证屏幕边缘吸附
+    orig_snap_rects = overlay.snap_rects
+    overlay.snap_rects = lambda exclude_id=None: []
+    try:
+        sb = overlay.snap_bounds()
+        guides_seen = _drag_header_to(sb.left() + 4, sb.top() + 4)
+    finally:
+        overlay.snap_rects = orig_snap_rects
+    check("拖到屏幕左上角附近自动吸到屏幕左上角并显示横竖参考线",
+          (p_prog.zone["x"], p_prog.zone["y"]) == (sb.left(), sb.top())
+          and guides_seen[0] == [float(sb.left())] and guides_seen[1] == [float(sb.top())],
+          (p_prog.zone["x"], p_prog.zone["y"], guides_seen, sb))
+    check("松手后参考线收起", not overlay.guides._v and not overlay.guides._h)
+
+    p_prog.zone.update({"x": ox, "y": oy})
+    p_prog.apply_geometry()
+    _drag_header_to(sb.left() + 5, oy, modifiers=Qt.KeyboardModifier.AltModifier)
+    check("按住 Alt 拖动时临时关闭吸附",
+          (p_prog.zone["x"], p_prog.zone["y"]) == (sb.left() + 5, oy),
+          (p_prog.zone["x"], p_prog.zone["y"]))
+
     p_prog.zone.update({"x": ox, "y": oy, "w": ow, "h": oh})
     p_prog.apply_geometry()
     store.save()

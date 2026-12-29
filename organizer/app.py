@@ -175,6 +175,11 @@ class OrganizerApp(QObject):
         act_org = QAction("一键整理桌面", menu)
         act_org.triggered.connect(self.organize_all)
         menu.addAction(act_org)
+        act_snap = QAction("自动对齐吸附（按住 Alt 临时关闭）", menu)
+        act_snap.setCheckable(True)
+        act_snap.setChecked(self.store.snap)
+        act_snap.triggered.connect(self._toggle_snap)
+        menu.addAction(act_snap)
 
         # ---- 映射 / 收纳 ----
         cfg = storage.conf(self.store)
@@ -266,6 +271,13 @@ class OrganizerApp(QObject):
         """开发自检/自动化环境里不自动联网查更新。"""
         keys = ("WC_ORGANIZER_DIAG", "WC_ORGANIZER_SHOT", "WC_ORGANIZER_EXIT", "WC_ORGANIZER_NO_UPDATE")
         return any(os.environ.get(key) for key in keys)
+
+    def _toggle_snap(self, checked):
+        self.store.snap = bool(checked)
+        self.store.save()
+        self._sync_tray_menu()
+        self.notify("已开启自动对齐吸附（拖动时按住 Alt 可临时关闭）" if checked
+                    else "已关闭自动对齐吸附")
 
     def _toggle_auto_update(self, checked):
         updater.save_state(self.store, auto=bool(checked))
@@ -1067,6 +1079,11 @@ class OrganizerApp(QObject):
         act_org = QAction("一键整理桌面", menu)
         act_org.triggered.connect(self.organize_all)
         menu.addAction(act_org)
+        act_snap = QAction("自动对齐吸附（按住 Alt 临时关闭）", menu)
+        act_snap.setCheckable(True)
+        act_snap.setChecked(self.store.snap)
+        act_snap.triggered.connect(self._toggle_snap)
+        menu.addAction(act_snap)
         act_map = QAction("映射文件夹为分区…", menu)
         act_map.triggered.connect(self.pick_mapped_folder)
         menu.addAction(act_map)

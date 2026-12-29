@@ -396,6 +396,139 @@ class IconView(QWidget):
 # 分区面板
 # ===========================================================================
 
+SNAP_THRESHOLD = 12
+
+
+def _closest_snap(value, candidates, threshold):
+    """candidates: [(目标位置, 参考线坐标)]；返回 (位移, 参考线) 或 None。"""
+    best = None
+    for target, guide in candidates:
+        delta = target - value
+        if abs(delta) <= threshold and (best is None or abs(delta) < abs(best[0])):
+            best = (delta, guide)
+    return best
+
+
+def snap_position(x, y, w, h, rects, bounds, threshold=SNAP_THRESHOLD):
+    """拖动分区时的磁吸：元素边缘/中线对齐屏幕可用区和其它分区，也支持贴边相邻。
+
+    返回 (x, y, 竖参考线或 None, 横参考线或 None)。
+    """
+    left = int(bounds.left())
+    top = int(bounds.top())
+    right = left + int(bounds.width())
+    bottom = top + int(bounds.height())
+    vx = [
+        (left, left),
+        (right - w, right),
+        (left + (bounds.width() - w) // 2, left + bounds.width() // 2),
+    ]
+    hy = [
+        (top, top),
+        (bottom - h, bottom),
+        (top + (bounds.height() - h) // 2, top + bounds.height() // 2),
+    ]
+    for rect in rects:
+        ox, oy = int(rect.x()), int(rect.y())
+        ow, oh = int(rect.width()), int(rect.height())
+        vx.extend([
+            (ox, ox),
+            (ox + ow - w, ox + ow),
+            (ox + (ow - w) // 2, ox + ow // 2),
+            (ox + ow, ox + ow),
+            (ox - w, ox),
+        ])
+        hy.extend([
+            (oy, oy),
+            (oy + oh - h, oy + oh),
+            (oy + (oh - h) // 2, oy + oh // 2),
+            (oy + oh, oy + oh),
+            (oy - h, oy),
+        ])
+    bx = _closest_snap(x, vx, threshold)
+    by = _closest_snap(y, hy, threshold)
+    nx = x + (bx[0] if bx else 0)
+    ny = y + (by[0] if by else 0)
+    return int(round(nx)), int(round(ny)), (bx[1] if bx else None), (by[1] if by else None)
+
+
+def snap_size(x, y, w, h, rects, bounds, threshold=SNAP_THRESHOLD):
+    """拖右下角改大小时的磁吸：右边缘 / 下边缘对齐屏幕可用区和其它分区边缘、中线。"""
+    left = int(bounds.left())
+    top = int(bounds.top())
+    right = left + int(bounds.width())
+    bottom = top + int(bounds.height())
+    vx = [(right, right), (left, left), (left + bounds.width() // 2, left + bounds.width() // 2)]
+    hy = [(bottom, bottom), (top, top), (top + bounds.height() // 2, top + bounds.height() // 2)]
+    for rect in rects:
+        ox, oy = int(rect.x()), int(rect.y())
+        ow, oh = int(rect.width()), int(rect.height())
+        vx.extend([(ox, ox), (ox + ow, ox + ow), (ox + ow // 2, ox + ow // 2)])
+        hy.extend([(oy, oy), (oy + oh, oy + oh), (oy + oh // 2, oy + oh // 2)])
+    bx = _closest_snap(x + w, vx, threshold)
+    by = _closest_snap(y + h, hy, threshold)
+    nw = w + (bx[0] if bx else 0)
+    nh = h + (by[0] if by else 0)
+    return int(round(nw)), int(round(nh)), (bx[1] if bx else None), (by[1] if by else None)
+
+
+class SnapGuides(QWidget):
+    """拖动 / 缩放时盖在各分区上面的对齐参考线层。"""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self._v = []
+        self._h = []
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.hide()
+
+    @staticmethod
+    def _list(value):
+        if value is None:
+            return []
+        if isinstance(value, (list, tuple, set)):
+            return [float(v) for v in value if v is not None]
+        return [float(value)]
+
+    def set_lines(self, vertical=None, horizontal=None):
+        self._v = self._list(vertical)
+        self._h = self._list(horizontal)
+        if not self._v and not self._h:
+            self.hide()
+            return
+        parent = self.parentWidget()
+        if parent is not None:
+            self.setGeometry(parent.rect())
+            self.raise_()
+        self.show()
+        self.update()
+
+    def clear(self):
+        if self._v or self._h or self.isVisible():
+            self._v, self._h = [], []
+            self.hide()
+
+    def paintEvent(self, _event):
+        if not self._v and not self._h:
+            return
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        w, h = self.width(), self.height()
+        for x in self._v:
+            x = min(max(x, 0.5), w - 0.5)
+            painter.setPen(QPen(QColor(91, 140, 255, 55), 4))
+            painter.drawLine(QPointF(x, 0), QPointF(x, h))
+            painter.setPen(QPen(QColor(150, 190, 255, 235), 1))
+            painter.drawLine(QPointF(x, 0), QPointF(x, h))
+        for y in self._h:
+            y = min(max(y, 0.5), h - 0.5)
+            painter.setPen(QPen(QColor(91, 140, 255, 55), 4))
+            painter.drawLine(QPointF(0, y), QPointF(w, y))
+            painter.setPen(QPen(QColor(150, 190, 255, 235), 1))
+            painter.drawLine(QPointF(0, y), QPointF(w, y))
+
+
 class ZonePanel(QWidget):
     def __init__(self, overlay, zone):
         super().__init__(overlay)
@@ -408,6 +541,7 @@ class ZonePanel(QWidget):
         self._pressed_btn = None
         self._move_origin = None
         self._resize_origin = None
+        self._snap_on_drag = True
         self._drop_active = False
         self._rename_edit = None
         self._style_dialog = None
@@ -755,6 +889,14 @@ class ZonePanel(QWidget):
                 painter.drawLine(QPointF(bx - step, by - 1), QPointF(bx - 1, by - step))
 
     # ---- 鼠标 ----
+    def _snap_active(self, event):
+        """设置里开了吸附，且没有按住 Alt 临时关闭。"""
+        try:
+            enabled = bool(self.overlay.store.snap)
+        except Exception:  # noqa: BLE001
+            enabled = True
+        return enabled and not (event.modifiers() & Qt.KeyboardModifier.AltModifier)
+
     def _grip_at(self, pos):
         if self.collapsed() or self.zone.get("locked"):
             return False
@@ -792,15 +934,37 @@ class ZonePanel(QWidget):
             max_y = max(0, self.overlay.height() - 40)
             nx = max(-self.width() + 120, min(ox + delta.x(), max_x))
             ny = max(0, min(oy + delta.y(), max_y))
+            if self._snap_active(event):
+                rects = self.overlay.snap_rects(exclude_id=self.zone.get("id"))
+                bounds = self.overlay.snap_bounds()
+                nx, ny, guide_v, guide_h = snap_position(
+                    int(nx), int(ny), self.width(), self.height(), rects, bounds)
+                nx = max(-self.width() + 120, min(nx, max_x))
+                ny = max(0, min(ny, max_y))
+                self.overlay.show_snap_guides(guide_v, guide_h)
+            else:
+                self.overlay.hide_snap_guides()
             self.zone["x"], self.zone["y"] = int(nx), int(ny)
             self.move(int(nx), int(ny))
         elif self._resize_origin is not None:
             origin, ow, oh = self._resize_origin
             delta = event.globalPosition().toPoint() - origin
-            max_w = min(960, self.overlay.width() - int(self.zone["x"]))
-            max_h = max(160, self.overlay.height() - int(self.zone["y"]))
-            self.zone["w"] = int(max(260, min(ow + delta.x(), max_w)))
-            self.zone["h"] = int(max(150, min(oh + delta.y(), max_h)))
+            bounds = self.overlay.snap_bounds()
+            max_w = max(260, min(960, bounds.right() + 1 - int(self.zone["x"])))
+            max_h = max(150, bounds.bottom() + 1 - int(self.zone["y"]))
+            nw = max(260, min(ow + delta.x(), max_w))
+            nh = max(150, min(oh + delta.y(), max_h))
+            if self._snap_active(event):
+                rects = self.overlay.snap_rects(exclude_id=self.zone.get("id"))
+                nw, nh, guide_v, guide_h = snap_size(
+                    int(self.zone["x"]), int(self.zone["y"]), nw, nh, rects, bounds)
+                nw = max(260, min(nw, max_w))
+                nh = max(150, min(nh, max_h))
+                self.overlay.show_snap_guides(guide_v, guide_h)
+            else:
+                self.overlay.hide_snap_guides()
+            self.zone["w"] = int(nw)
+            self.zone["h"] = int(nh)
             self.apply_geometry()
             self.update()
 
@@ -816,6 +980,7 @@ class ZonePanel(QWidget):
         if self._move_origin is not None or self._resize_origin is not None:
             self._move_origin = None
             self._resize_origin = None
+            self.overlay.hide_snap_guides()
             self.overlay.store.save()
 
     def mouseDoubleClickEvent(self, event):
@@ -1277,6 +1442,7 @@ class OverlayWindow(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
         self.setGeometry(screen.geometry())
+        self.guides = SnapGuides(self)
         self.setMouseTracking(True)
         self.setWindowTitle("WildCode 桌面整理")
 
@@ -1331,6 +1497,36 @@ class OverlayWindow(QWidget):
             panel.show()
             self.panels[zone["id"]] = panel
         self.refresh_panels()
+
+    def snap_bounds(self):
+        """屏幕可用区（扣掉任务栏）在 overlay 坐标系里的矩形。"""
+        try:
+            work = self.app.work_rect()
+            geo = self.geometry()
+            return QRect(int(work.x() - geo.x()), int(work.y() - geo.y()),
+                         int(work.width()), int(work.height()))
+        except Exception:  # noqa: BLE001
+            return self.rect()
+
+    def snap_rects(self, exclude_id=None):
+        """参与吸附的其它分区矩形；折叠的分区按标题条高度算。"""
+        rects = []
+        for zone in self.store.zones:
+            if exclude_id is not None and zone.get("id") == exclude_id:
+                continue
+            try:
+                w = int(zone["w"])
+                h = store_mod.HEADER_H if zone.get("collapsed") else int(zone["h"])
+                rects.append(QRect(int(zone["x"]), int(zone["y"]), w, h))
+            except (KeyError, TypeError, ValueError):
+                continue
+        return rects
+
+    def show_snap_guides(self, vertical=None, horizontal=None):
+        self.guides.set_lines(vertical, horizontal)
+
+    def hide_snap_guides(self):
+        self.guides.clear()
 
     def sync_geometry(self):
         for zid, panel in self.panels.items():
