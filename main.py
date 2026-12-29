@@ -67,7 +67,7 @@ def main():
     lock = QLockFile(os.path.join(store_mod.config_dir(), "app.lock"))
     lock.setStaleLockTime(30000)
     if not lock.tryLock(0):
-        _message("WildCode 桌面整理", "已经在运行了。\n看看屏幕右下角的托盘图标（蓝色四格），单击可以开关整理。")
+        _message("WildCode 桌面整理", "已经在运行了。\n看看屏幕右下角的托盘图标（黑金四格），单击可以开关整理，双击打开主窗口。")
         return 0
 
     try:

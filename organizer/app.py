@@ -95,6 +95,7 @@ class OrganizerApp(QObject):
         self._download_thread = None
         self._progress = None
         self._updating = False
+        self.main_window = None
         self.qapp.aboutToQuit.connect(self._on_about_to_quit)
 
     # ------------------------------------------------------------------ 启动
@@ -102,6 +103,7 @@ class OrganizerApp(QObject):
         self.qapp.setQuitOnLastWindowClosed(False)
         self.qapp.setWindowIcon(make_tray_icon())
         self.qapp.setApplicationDisplayName(APP_TITLE)
+        was_first_run = bool(self.store.first_run)
         log.info("%s v%s 启动（frozen=%s）", APP_TITLE, appinfo.version_text(), updater.is_frozen())
         # 独立守护进程：强杀 / 崩溃时由它把系统桌面图标重新显示出来
         self._watchdog = watchdog.start()
@@ -138,6 +140,10 @@ class OrganizerApp(QObject):
             self._sync_tray_menu()
 
         self._dev_hooks()
+        # 首次运行把主窗口打开一次，让新用户看见功能、皮肤、官网和设置；之后从托盘随时打开
+        dev_env = any(os.environ.get(k) for k in ("WC_ORGANIZER_DIAG", "WC_ORGANIZER_SHOT", "WC_ORGANIZER_EXIT", "WC_ORGANIZER_WIN_SHOT"))
+        if was_first_run and not dev_env:
+            QTimer.singleShot(900, lambda: self.open_window("overview"))
 
         # 自动检查更新：启动后 5 秒查一次，之后每 30 分钟醒一次按间隔决定要不要真查
         self._update_tick = QTimer(self)
@@ -165,6 +171,11 @@ class OrganizerApp(QObject):
             return
         menu = QMenu()
         menu.setStyleSheet(MENU_QSS)
+
+        act_open = QAction("打开主窗口", menu)
+        act_open.triggered.connect(lambda: self.open_window())
+        menu.addAction(act_open)
+        menu.addSeparator()
 
         act_active = QAction("开启桌面整理（隐藏系统桌面图标）", menu)
         act_active.setCheckable(True)
@@ -249,8 +260,39 @@ class OrganizerApp(QObject):
         self.tray.setContextMenu(menu)
 
     def _on_tray_activated(self, reason):
-        if reason in (QSystemTrayIcon.ActivationReason.Trigger, QSystemTrayIcon.ActivationReason.DoubleClick):
+        if reason == QSystemTrayIcon.ActivationReason.DoubleClick:
+            self.open_window()
+        elif reason == QSystemTrayIcon.ActivationReason.Trigger:
             self.set_active(not self.store.active)
+
+    # ------------------------------------------------------------------ 主窗口
+    def make_window_icon(self):
+        return make_tray_icon()
+
+    def open_window(self, page=None):
+        """打开主窗口（懒创建）；关窗口只是隐藏到托盘，不影响桌面整理。"""
+        if self.main_window is None:
+            from .window import MainWindow
+            self.main_window = MainWindow(self)
+        if page:
+            self.main_window.show_page(page)
+        self.main_window.show()
+        self.main_window.raise_()
+        self.main_window.activateWindow()
+        self.main_window.refresh()
+        return self.main_window
+
+    def _refresh_window(self):
+        win = getattr(self, "main_window", None)
+        if win is not None and win.isVisible():
+            win.refresh()
+
+    def set_show_system(self, on):
+        self.store.show_system = bool(on)
+        self.store.save()
+        self.rescan(force=True)
+        self._sync_tray_menu()
+        self.notify("已显示系统桌面项" if on else "已隐藏系统桌面项")
 
     def _fill_theme_menu(self, menu):
         group = QActionGroup(menu)
@@ -273,7 +315,7 @@ class OrganizerApp(QObject):
     # ------------------------------------------------------------------ 更新
     def _dev_mode(self):
         """开发自检/自动化环境里不自动联网查更新。"""
-        keys = ("WC_ORGANIZER_DIAG", "WC_ORGANIZER_SHOT", "WC_ORGANIZER_EXIT", "WC_ORGANIZER_NO_UPDATE")
+        keys = ("WC_ORGANIZER_DIAG", "WC_ORGANIZER_SHOT", "WC_ORGANIZER_EXIT", "WC_ORGANIZER_NO_UPDATE", "WC_ORGANIZER_WIN_SHOT")
         return any(os.environ.get(key) for key in keys)
 
     def _toggle_snap(self, checked):
@@ -430,6 +472,7 @@ class OrganizerApp(QObject):
                 self.icon_gate.restore()
         if persist:
             self._sync_tray_menu()
+        self._refresh_window()
 
     def _on_about_to_quit(self):
         try:
@@ -495,6 +538,8 @@ class OrganizerApp(QObject):
                 self.overlay.set_items(items, self.folder_items, self.folder_missing)
         # 自动收纳要看连续两轮巡检，桌面没变化时也得跑
         self._maybe_auto_move(items)
+        if changed:
+            self._refresh_window()
         return changed
 
     # ------------------------------------------------------------------ 自动收纳
@@ -966,6 +1011,7 @@ class OrganizerApp(QObject):
             self.notify(msg)
         else:
             self.notify("收纳设置已保存：%s" % root)
+        self._refresh_window()
         return True
 
     def create_storage_zone(self, category):
@@ -985,6 +1031,7 @@ class OrganizerApp(QObject):
             self.overlay.rebuild_panels()
         self.rescan(force=True)
         self._sync_tray_menu()
+        self._refresh_window()
         self.notify("已新建收纳分区「%s」" % zone["name"])
         return zone
 
@@ -996,6 +1043,7 @@ class OrganizerApp(QObject):
         self.store.save()
         if self.overlay is not None:
             self.overlay.rebuild_panels()
+        self._refresh_window()
         panel = self.overlay.panels.get(zone["id"]) if self.overlay else None
         if panel is not None:
             panel.start_rename()
@@ -1024,6 +1072,7 @@ class OrganizerApp(QObject):
             self.overlay.rebuild_panels()
         self.rescan(force=True)
         self._sync_tray_menu()
+        self._refresh_window()
 
     def set_zone_sort(self, zid, sort_key=None, desc=None):
         zone = self.store.zone(zid)
@@ -1052,6 +1101,7 @@ class OrganizerApp(QObject):
         if self.overlay is not None:
             self.overlay.refresh_theme()
         self._sync_tray_menu()
+        self._refresh_window()
 
     def organize_all(self):
         """一键整理：清掉手动指派，全部按类型归类，并把分区重新平铺。"""
@@ -1073,11 +1123,16 @@ class OrganizerApp(QObject):
         self.store.layout_zones(work, heights)
         self.store.save()
         self.overlay.rebuild_panels()
+        self._refresh_window()
         self.notify("已整理 %d 个桌面项到 %d 个分区" % (len(self.items), len(self.store.zones)))
 
     # ------------------------------------------------------------------ 菜单
     def show_desktop_menu(self, global_pos):
         menu = styled_menu(None)
+        act_window = QAction("打开主窗口…", menu)
+        act_window.triggered.connect(lambda: self.open_window())
+        menu.addAction(act_window)
+        menu.addSeparator()
         act_new = QAction("新建分区", menu)
         act_new.triggered.connect(lambda: self.new_zone())
         menu.addAction(act_new)
@@ -1140,8 +1195,9 @@ class OrganizerApp(QObject):
         """
         diag_path = os.environ.get("WC_ORGANIZER_DIAG")
         shot_path = os.environ.get("WC_ORGANIZER_SHOT")
+        win_shot_path = os.environ.get("WC_ORGANIZER_WIN_SHOT")
         want_exit = os.environ.get("WC_ORGANIZER_EXIT")
-        if not (diag_path or shot_path or want_exit):
+        if not (diag_path or shot_path or win_shot_path or want_exit):
             return
 
         def _dump_diag():
@@ -1183,9 +1239,21 @@ class OrganizerApp(QObject):
             except Exception:  # noqa: BLE001
                 log.exception("shot failed")
 
+        def _take_win_shot():
+            if not win_shot_path:
+                return
+            try:
+                win = self.open_window("overview")
+                self.qapp.processEvents()
+                win.grab().save(win_shot_path, "PNG")
+                log.info("window shot saved: %s", win_shot_path)
+            except Exception:  # noqa: BLE001
+                log.exception("window shot failed")
+
         def _run():
             _dump_diag()
             _take_shot()
+            _take_win_shot()
             if want_exit:
                 self.quit()
 

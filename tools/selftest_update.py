@@ -15,6 +15,7 @@
 import hashlib
 import os
 import shutil
+import socket
 import sys
 import tempfile
 import threading
@@ -53,7 +54,8 @@ def sha(data):
 
 INSTALLER = b"MZ" + os.urandom(320 * 1024)
 PORTABLE = b"MZ" + os.urandom(220 * 1024)
-VERSION = "1.2.0.0"
+# 夹具版本固定比当前 appinfo 版本高，避免每次发版后“有新版本”用例失效
+VERSION = "9.9.0.0"
 
 PAYLOAD_NEW = {
     "tag_name": "v" + VERSION,
@@ -79,6 +81,7 @@ WRONG_SIZE = dict(PAYLOAD_NEW["assets"][0], size=len(INSTALLER) + 999)
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    cut_once = False
 
     def log_message(self, *_args):
         pass
@@ -118,6 +121,20 @@ class Handler(BaseHTTPRequestHandler):
 
     def _download(self, data):
         rng = self.headers.get("Range")
+        if Handler.cut_once and not rng:
+            Handler.cut_once = False
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data[:100 * 1024])
+            self.wfile.flush()
+            self.close_connection = True
+            try:
+                self.connection.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            return
         if rng and rng.startswith("bytes="):
             STATE["range_headers"].append(rng)
             start = int(rng.split("=")[1].split("-")[0])
@@ -137,6 +154,7 @@ def main():
     threading.Thread(target=server.serve_forever, daemon=True).start()
     base = "http://127.0.0.1:%d" % server.server_address[1]
     updater.API_URL = base + "/repos/%s/releases/latest"
+    updater.RETRY_BACKOFF = 0.01
     PAYLOAD_NEW["assets"][0]["browser_download_url"] = base + "/dl/setup"
     PAYLOAD_NEW["assets"][1]["browser_download_url"] = base + "/dl/portable"
     PAYLOAD_NEW["assets"][2]["browser_download_url"] = base + "/dl/sums"
@@ -169,7 +187,7 @@ def main():
     # ---------------- check 分支 ----------------
     info = updater.check("test/repo", timeout=5, kind="installer")
     check("check 成功且有新版本", info["ok"] and info["has_update"], info.get("error"))
-    check("check 版本号解析为 1.2.0.0", info["version"] == VERSION, info["version"])
+    check("check 版本号解析为 9.9.0.0", info["version"] == VERSION, info["version"])
     check("check 安装形态 target 是 Setup", info["target"]["name"].endswith("Setup-%s.exe" % VERSION), info["target"]["name"])
     check("check 同时返回便携版资产", info["portable"]["name"].endswith("portable.exe"), info["portable"]["name"])
     check("check 带出更新说明与发布页", "第一条" in info["notes"] and info["html_url"].endswith(VERSION))
@@ -237,10 +255,22 @@ def main():
     check("半截 .part 走 Range 续传成功", ok and open(path2, "rb").read() == INSTALLER and any(h.startswith("bytes=102400-") for h in STATE["range_headers"]),
           err2 or STATE["range_headers"])
 
+    # 断流后自动续传：首次只给 100KB 就断开，后续请求带 Range 接着下
+    retry_dir = os.path.join(ISOLATED, "dl_retry")
+    Handler.cut_once = True
+    retry_seen = []
+    ok_retry, path_retry, err_retry = updater.download(
+        setup_asset, dest_dir=retry_dir, timeout=5,
+        progress=lambda d, t: retry_seen.append(d))
+    check("断流后自动续传成功", ok_retry and open(path_retry, "rb").read() == INSTALLER, err_retry)
+    check("自动续传进度走到总大小",
+          bool(retry_seen) and retry_seen[-1] == len(INSTALLER), retry_seen[-1:])
+
     # 体积不符
     ok, path3, err3 = updater.download(WRONG_SIZE, dest_dir=os.path.join(ISOLATED, "dl3"), timeout=5)
     check("体积不符 -> 报下载不完整", (not ok) and "不完整" in err3, err3)
-    check("体积不符后不留文件", not os.path.exists(os.path.join(ISOLATED, "dl3", os.path.basename(WRONG_SIZE["name"]) + ".part")))
+    check("体积不符后保留断点等续传",
+          os.path.exists(os.path.join(ISOLATED, "dl3", os.path.basename(WRONG_SIZE["name"]) + ".part")))
 
     # sha256 不符
     ok, path4, err4 = updater.download(BAD_DIGEST, dest_dir=os.path.join(ISOLATED, "dl4"), timeout=5)
@@ -249,6 +279,25 @@ def main():
     # 取消
     ok, path5, err5 = updater.download(setup_asset, dest_dir=os.path.join(ISOLATED, "dl5"), cancel=lambda: True, timeout=5)
     check("取消下载 -> 已取消下载", (not ok) and err5 == "已取消下载", err5)
+
+    # 国内 OSS 镜像优先；非 GitHub 地址不套镜像；镜像能下时直接从镜像完成
+    gh_asset = dict(
+        setup_asset,
+        url="https://github.com/KBrown102/wildcode-desktop-organizer/releases/download/v%s/%s"
+            % (VERSION, setup_asset["name"]))
+    urls = updater.download_urls(gh_asset)
+    check("GitHub 资产先走 OSS 镜像",
+          len(urls) == 2 and "aliyuncs.com" in urls[0] and urls[1] == gh_asset["url"], urls)
+    check("非 GitHub 地址不套镜像", updater.download_urls(setup_asset) == [setup_asset["url"]])
+    old_mirror = updater.DOWNLOAD_MIRROR
+    updater.DOWNLOAD_MIRROR = base + "/dl/setup?name=%s"
+    try:
+        ok_mirror, path_mirror, err_mirror = updater.download(
+            gh_asset, dest_dir=os.path.join(ISOLATED, "dl_mirror"), timeout=5)
+        check("镜像可用时直接走镜像下载",
+              ok_mirror and open(path_mirror, "rb").read() == INSTALLER, err_mirror)
+    finally:
+        updater.DOWNLOAD_MIRROR = old_mirror
 
     # ---------------- 配置 / 自动检查策略 ----------------
     store = store_mod.Store(os.path.join(ISOLATED, "cfg", "config.json"))
