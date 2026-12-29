@@ -6,7 +6,7 @@
 """
 
 APP_TITLE = "WildCode 桌面整理"
-__version__ = "1.1.1.1"
+__version__ = "1.1.1.2"
 APP_ID = "WildCodeDesktopOrganizer"
 PUBLISHER = "WildCode"
 APP_URL = "https://github.com/KBrown102/wildcode-desktop-organizer"

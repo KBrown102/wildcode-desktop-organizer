@@ -187,6 +187,35 @@ def main():
     check("check 便携形态缺便携包 -> 报错", (not info_np["ok"]) and "便携版" in info_np["error"], info_np.get("error"))
     check("源码模式 wanted_asset_kind = installer", updater.wanted_asset_kind() == "installer")
 
+    # 网络抖动重试：第一次读超时，第二次成功；连续超时要明确报超时
+    orig_fetch = updater._fetch_latest
+    orig_backoff = updater.RETRY_BACKOFF
+    updater.RETRY_BACKOFF = 0
+    flaky = {"n": 0}
+    def flaky_fetch(repo, timeout):
+        flaky["n"] += 1
+        if flaky["n"] == 1:
+            raise TimeoutError("The read operation timed out")
+        return orig_fetch(repo, timeout)
+    updater._fetch_latest = flaky_fetch
+    try:
+        info_retry = updater.check("test/repo", timeout=5, kind="installer", retries=1)
+    finally:
+        updater._fetch_latest = orig_fetch
+    check("首读超时后自动重试成功", info_retry["ok"] and flaky["n"] == 2, (info_retry.get("error"), flaky["n"]))
+    updater._fetch_latest = lambda repo, timeout: (_ for _ in ()).throw(TimeoutError("The read operation timed out"))
+    try:
+        info_to = updater.check("test/repo", timeout=5, retries=1)
+    finally:
+        updater._fetch_latest = orig_fetch
+        updater.RETRY_BACKOFF = orig_backoff
+    check("连续超时 -> 提示连接超时而不是解析失败",
+          (not info_to["ok"]) and "超时" in info_to["error"] and "解析" not in info_to["error"],
+          info_to.get("error"))
+    check("默认检查超时已放宽到 15 秒且重试 2 次",
+          updater.CHECK_TIMEOUT == 15 and updater.CHECK_RETRIES == 2,
+          (updater.CHECK_TIMEOUT, updater.CHECK_RETRIES))
+
     # ---------------- 下载 ----------------
     setup_asset = info["target"]
     dest = os.path.join(ISOLATED, "dl")

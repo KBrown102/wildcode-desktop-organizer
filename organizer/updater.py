@@ -37,6 +37,10 @@ RELEASE_PAGE = appinfo.UPDATE_URL
 USER_AGENT = "%s-Updater/%s" % (appinfo.APP_ID, appinfo.version_text())
 CHUNK = 64 * 1024
 TICK_SECONDS = 30 * 60
+# 国内访问 api.github.com 偶尔会卡在读取阶段；单次 8 秒太短，重试一次也没机会
+CHECK_TIMEOUT = 15
+CHECK_RETRIES = 2
+RETRY_BACKOFF = 0.8
 
 # 内置源；测试或不带内置源的环境可以置空
 DEFAULT_REPO = appinfo.DEFAULT_UPDATE_REPO
@@ -140,8 +144,22 @@ def _opener():
     return urllib.request.build_opener()
 
 
-def check(repo=None, timeout=8, kind=None):
+def _fetch_latest(repo, timeout):
+    """单次请求 releases/latest，返回解析后的 JSON。"""
+    request = urllib.request.Request(
+        API_URL % repo,
+        headers={"User-Agent": USER_AGENT, "Accept": "application/vnd.github+json"},
+    )
+    with _opener().open(request, timeout=timeout) as response:
+        raw = response.read().decode("utf-8")
+    return json.loads(raw)
+
+
+def check(repo=None, timeout=CHECK_TIMEOUT, kind=None, retries=CHECK_RETRIES):
     """读 GitHub 最新 release。
+
+    国内网络访问 GitHub 偶尔会读超时或代理返回半截内容，默认单次 15 秒、
+    最多试 3 次（第 2、3 次前短暂退避），避免一次抖动就把「检查更新」判死刑。
 
     返回 dict：
         ok / error           是否成功、失败原因
@@ -159,23 +177,56 @@ def check(repo=None, timeout=8, kind=None):
     if not re.match(r"^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$", repo):
         return {"ok": False, "error": "更新源格式不对，应该是 账号/仓库"}
 
-    request = urllib.request.Request(
-        API_URL % repo,
-        headers={"User-Agent": USER_AGENT, "Accept": "application/vnd.github+json"},
-    )
-    try:
-        with _opener().open(request, timeout=timeout) as response:
-            payload = json.loads(response.read().decode("utf-8"))
-    except urllib.error.HTTPError as exc:
-        if exc.code == 404:
-            return {"ok": False, "error": "仓库或 release 不存在：%s" % repo}
-        if exc.code == 403:
-            return {"ok": False, "error": "GitHub 限流了（未登录每小时 60 次），过一会儿再试"}
-        return {"ok": False, "error": "GitHub 返回 HTTP %s" % exc.code}
-    except urllib.error.URLError as exc:
-        return {"ok": False, "error": "连不上 GitHub：%s" % (exc.reason,)}
-    except (ValueError, OSError) as exc:
-        return {"ok": False, "error": "解析发布信息失败：%s" % exc}
+    attempts = max(1, int(retries) + 1)
+    payload = None
+    last_timeout = ""
+    last_connect = ""
+    last_parse = ""
+    for attempt in range(attempts):
+        try:
+            payload = _fetch_latest(repo, timeout)
+            break
+        except urllib.error.HTTPError as exc:
+            if exc.code == 404:
+                return {"ok": False, "error": "仓库或 release 不存在：%s" % repo}
+            if exc.code == 403:
+                return {"ok": False, "error": "GitHub 限流了（未登录每小时 60 次），过一会儿再试"}
+            if (exc.code == 429 or 500 <= exc.code < 600) and attempt < attempts - 1:
+                time.sleep(RETRY_BACKOFF * (attempt + 1))
+                continue
+            return {"ok": False, "error": "GitHub 返回 HTTP %s" % exc.code}
+        except urllib.error.URLError as exc:
+            reason = exc.reason
+            if isinstance(reason, TimeoutError) or "timed out" in str(reason).lower():
+                last_timeout = str(reason) or "timed out"
+            else:
+                last_connect = str(reason) or "未知网络错误"
+        except TimeoutError as exc:
+            last_timeout = str(exc) or "timed out"
+        except OSError as exc:
+            if isinstance(exc, TimeoutError) or "timed out" in str(exc).lower():
+                last_timeout = str(exc) or "timed out"
+            else:
+                last_connect = str(exc) or "未知网络错误"
+        except ValueError as exc:
+            # 代理或网络抖动时可能返回半截 JSON / HTML
+            last_parse = str(exc)
+        if attempt < attempts - 1:
+            time.sleep(RETRY_BACKOFF * (attempt + 1))
+
+    if payload is None:
+        if last_timeout:
+            return {
+                "ok": False,
+                "error": "连接 GitHub 超时（单次 %s 秒，已尝试 %d 次），请检查网络或代理后再试"
+                         % (timeout, attempts),
+            }
+        if last_parse:
+            return {"ok": False, "error": "解析发布信息失败：%s" % last_parse}
+        return {
+            "ok": False,
+            "error": "连不上 GitHub：%s（已尝试 %d 次）" % (last_connect or "网络异常", attempts),
+        }
 
     tag = str(payload.get("tag_name") or "").strip()
     version = ".".join(str(part) for part in parse_version(tag))
