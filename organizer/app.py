@@ -21,6 +21,7 @@ from . import store as store_mod
 from . import theme as theme_mod
 from . import updater
 from . import update_ui
+from . import watchdog
 from . import win32desk
 from .widgets import MENU_QSS, OverlayWindow, styled_menu
 
@@ -85,6 +86,7 @@ class OrganizerApp(QObject):
         self.tray = None
         self._tray_menu = None
         self.icon_gate = win32desk.DesktopIconGate()
+        self._watchdog = None
         self._poll = QTimer(self)
         self._poll.timeout.connect(self._on_poll)
         self._poll.start(1500)
@@ -101,6 +103,8 @@ class OrganizerApp(QObject):
         self.qapp.setWindowIcon(make_tray_icon())
         self.qapp.setApplicationDisplayName(APP_TITLE)
         log.info("%s v%s 启动（frozen=%s）", APP_TITLE, appinfo.version_text(), updater.is_frozen())
+        # 独立守护进程：强杀 / 崩溃时由它把系统桌面图标重新显示出来
+        self._watchdog = watchdog.start()
 
         self.items, self.snapshot = items_mod.scan_desktop(self.store.show_system)
         work = self.work_rect()
@@ -432,6 +436,7 @@ class OrganizerApp(QObject):
             self.icon_gate.restore()
         except Exception:  # noqa: BLE001
             pass
+        watchdog.stop(self._watchdog)
 
     def quit(self):
         self.store.save()

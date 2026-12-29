@@ -479,6 +479,16 @@ def _tests():
     host = win32desk.find_desktop_host()
     prev = u.GetWindow(ctypes.c_void_p(host), win32desk.GW_HWNDPREV)
     check("overlay 紧贴在桌面宿主窗口上方", prev == hwnd, "host=%s prev=%s overlay=%s" % (host, prev, hwnd))
+    from organizer import watchdog
+    wd_ok = False
+    try:
+        with open(watchdog.script_path(), "r", encoding="ascii", errors="ignore") as handle:
+            wd_ok = "WcIconGuard" in handle.read()
+    except OSError:
+        wd_ok = False
+    check("桌面图标守护进程已随程序启动并生成守护脚本",
+          ctrl._watchdog is not None and wd_ok,
+          (getattr(ctrl._watchdog, "pid", None), watchdog.script_path()))
 
     # ---------- 首次布局 ----------
     check("默认建立 8 个分区", len(store.zones) == 8, [z["name"] for z in store.zones])

@@ -613,7 +613,7 @@ footer{position:relative;z-index:2;border-top:1px solid var(--line-soft);padding
 <header class="hero" id="top">
   <div class="wrap">
     <div class="hero-head">
-      <span class="kicker"><i></i>WildCode 桌面整理 · Windows 桌面分区 v1.1.1.0</span>
+      <span class="kicker"><i></i>WildCode 桌面整理 · Windows 桌面分区 v1.1.1.1</span>
       <h1>桌面图标不删不改，<br><em>收进半透明分区里</em></h1>
       <p class="hero-sub">系统桌面图标藏起来，换成贴在壁纸上的半透明分区：按类型自动归类，拖到别的分区就手动固定，退出或关掉整理立刻恢复原样。想把大文件挪出 C 盘，还能建映射分区或收纳分区，卸载前自动搬回或留快捷方式。纯本地运行，不登录、无广告、没有会员。</p>
       <div class="hero-cta">
@@ -624,7 +624,7 @@ footer{position:relative;z-index:2;border-top:1px solid var(--line-soft);padding
         <a class="btn btn-ghost" href="#deskDemo">上手拖一拖试试</a>
       </div>
       <div class="hero-meta">
-        <span><i></i>v1.1.1.0</span>
+        <span><i></i>v1.1.1.1</span>
         <span><i></i>Windows 10 / 11 x64</span>
         <span><i></i>安装版 / 便携版</span>
         <span><i></i>9 套皮肤全部免费</span>
@@ -883,9 +883,9 @@ footer{position:relative;z-index:2;border-top:1px solid var(--line-soft);padding
         <img class="dl-icon" src="https://wildcode-img.oss-cn-chengdu.aliyuncs.com/organizer/icon-organizer.png?v=2" alt="WildCode 桌面整理图标">
         <div>
           <h2>下载 WildCode 桌面整理</h2>
-          <p>当前版本 v1.1.1.0，支持 Windows 10 / 11（x64）。安装版和便携版功能一致：安装版带开始菜单、可选桌面图标和卸载项（卸载前自动处理收纳文件并留说明 txt），便携版单个 exe 双击即用。</p>
+          <p>当前版本 v1.1.1.1，支持 Windows 10 / 11（x64）。安装版和便携版功能一致：安装版带开始菜单、可选桌面图标和卸载项（卸载前自动处理收纳文件并留说明 txt），便携版单个 exe 双击即用。</p>
           <div class="dl-meta">
-            <span class="chip tone">v1.1.1.0</span>
+            <span class="chip tone">v1.1.1.1</span>
             <span class="chip">安装包 33.4 MB</span>
             <span class="chip">便携版 47.6 MB</span>
             <span class="chip">内置自动更新</span>
@@ -894,11 +894,11 @@ footer{position:relative;z-index:2;border-top:1px solid var(--line-soft);padding
         </div>
       </div>
       <div class="dl-right">
-        <a class="dl-btn primary" href="https://github.com/KBrown102/wildcode-desktop-organizer/releases/download/v1.1.1.0/WildCode-Desktop-Organizer-Setup-1.1.1.0.exe" target="_blank" rel="noopener">
+        <a class="dl-btn primary" href="https://github.com/KBrown102/wildcode-desktop-organizer/releases/download/v1.1.1.1/WildCode-Desktop-Organizer-Setup-1.1.1.1.exe" target="_blank" rel="noopener">
           <svg viewBox="0 0 24 24"><path d="M12 3v12m0 0l-4.5-4.5M12 15l4.5-4.5M4 20h16"/></svg>
           <span><b>下载安装版（推荐）</b><small>Inno Setup 安装向导 · 免 UAC · 带卸载项</small></span>
         </a>
-        <a class="dl-btn secondary" href="https://github.com/KBrown102/wildcode-desktop-organizer/releases/download/v1.1.1.0/WildCode-DesktopOrganizer-1.1.1.0-portable.exe" target="_blank" rel="noopener">
+        <a class="dl-btn secondary" href="https://github.com/KBrown102/wildcode-desktop-organizer/releases/download/v1.1.1.1/WildCode-DesktopOrganizer-1.1.1.1-portable.exe" target="_blank" rel="noopener">
           <svg viewBox="0 0 24 24"><path d="M5 5h14v14H5zM9 9h6v6H9z"/></svg>
           <span><b>下载便携版</b><small>单个 exe，免安装，配置存在 %APPDATA%\WildCodeDesktopOrganizer</small></span>
         </a>
@@ -917,6 +917,12 @@ footer{position:relative;z-index:2;border-top:1px solid var(--line-soft);padding
       <p>下面的记录来自真实 Release，不挑好听的写。</p>
     </div>
     <div class="updates reveal">
+      <article class="upd">
+        <div class="upd-top"><span class="upd-tag">v1.1.1.1</span><time datetime="2026-12-29">2026-12-29</time></div>
+        <h3>桌面图标守护：程序异常退出也能自动恢复图标</h3>
+        <p>主程序启动时会在后台拉起一个隐藏的守护小进程。主程序崩溃、被任务管理器结束或异常退出没来得及恢复桌面图标时，守护进程会在约半秒内把被隐藏的系统桌面图标重新显示出来；正常退出时会主动停掉守护进程，不留后台残留。</p>
+        <a href="https://github.com/KBrown102/wildcode-desktop-organizer/releases/tag/v1.1.1.1" target="_blank" rel="noopener">查看这次发布 →</a>
+      </article>
       <article class="upd">
         <div class="upd-top"><span class="upd-tag">v1.1.1.0</span><time datetime="2026-12-29">2026-12-29</time></div>
         <h3>分区分组框支持自动对齐吸附</h3>
@@ -1011,11 +1017,11 @@ footer{position:relative;z-index:2;border-top:1px solid var(--line-soft);padding
       <h2>开始使用 WildCode 桌面整理</h2>
       <p>Windows 10 / 11 x64 · 安装版 33.4 MB · 便携版 47.6 MB · 不需要账号；桌面分区默认不碰文件，收纳到其他盘为可选功能。</p>
       <div class="end-cta-row">
-        <a class="btn btn-primary" href="https://github.com/KBrown102/wildcode-desktop-organizer/releases/download/v1.1.1.0/WildCode-Desktop-Organizer-Setup-1.1.1.0.exe" target="_blank" rel="noopener">
+        <a class="btn btn-primary" href="https://github.com/KBrown102/wildcode-desktop-organizer/releases/download/v1.1.1.1/WildCode-Desktop-Organizer-Setup-1.1.1.1.exe" target="_blank" rel="noopener">
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0l-4.5-4.5M12 15l4.5-4.5M4 20h16"/></svg>
-          下载安装版 v1.1.1.0
+          下载安装版 v1.1.1.1
         </a>
-        <a class="btn btn-ghost" href="https://github.com/KBrown102/wildcode-desktop-organizer/releases/download/v1.1.1.0/WildCode-DesktopOrganizer-1.1.1.0-portable.exe" target="_blank" rel="noopener">下载便携版</a>
+        <a class="btn btn-ghost" href="https://github.com/KBrown102/wildcode-desktop-organizer/releases/download/v1.1.1.1/WildCode-DesktopOrganizer-1.1.1.1-portable.exe" target="_blank" rel="noopener">下载便携版</a>
       </div>
       <div class="end-links">
         <a href="#updates">查看更新记录</a>
@@ -1073,7 +1079,7 @@ footer{position:relative;z-index:2;border-top:1px solid var(--line-soft);padding
     </div>
 
     <div class="foot-bottom">
-      <span>© 2026 WildCode 野码 · WildCode 桌面整理 v1.1.1.0</span>
+      <span>© 2026 WildCode 野码 · WildCode 桌面整理 v1.1.1.1</span>
       <span>PolyForm Noncommercial 1.0.0 · 本页为产品介绍，界面演示仅供参考</span>
     </div>
   </div>

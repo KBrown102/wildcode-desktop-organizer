@@ -44,6 +44,7 @@ HIDDEN_IMPORTS = [
     "organizer.theme",
     "organizer.update_ui",
     "organizer.updater",
+    "organizer.watchdog",
     "organizer.widgets",
     "organizer.win32desk",
 ]
