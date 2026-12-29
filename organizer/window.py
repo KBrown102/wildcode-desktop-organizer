@@ -126,7 +126,7 @@ class _WindowButton(QPushButton):
     def __init__(self, kind, parent=None):
         super().__init__(parent)
         self.kind = kind
-        self.setFixedSize(46, 34)
+        self.setFixedSize(26, 24)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFlat(True)
         self.setStyleSheet("QPushButton { background: transparent; border: none; }")
@@ -144,7 +144,9 @@ class _WindowButton(QPushButton):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         if self.underMouse():
             color = QColor("#c42b1c") if self.kind == "close" else QColor("#22304a")
-            painter.fillRect(self.rect(), color)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(color)
+            painter.drawRoundedRect(self.rect().adjusted(0, 0, -1, -1), 7, 7)
         pen = QPen(QColor("#ffffff") if (self.kind == "close" and self.underMouse()) else QColor("#cbd6ea"))
         pen.setWidthF(1.25)
         painter.setPen(pen)
@@ -167,8 +169,8 @@ class _TitleBar(QFrame):
         self.setObjectName("titleBar")
         self.setFixedHeight(46)
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(20, 0, 8, 0)
-        layout.setSpacing(10)
+        layout.setContentsMargins(20, 0, 10, 0)
+        layout.setSpacing(2)
         self.title_label = title_label
         self.title_label.setObjectName("pageTitle")
         layout.addWidget(self.title_label)
@@ -409,7 +411,14 @@ class MainWindow(QWidget):
 
     def closeEvent(self, event):  # noqa: N802
         event.ignore()
-        self.hide()
+        if self.store.close_to_tray:
+            self.hide()
+            if not self.store.data.get("close_to_tray_hinted"):
+                self.store.data["close_to_tray_hinted"] = True
+                self.store.save()
+                self.controller.notify("桌面整理仍在托盘运行，右键托盘图标可以打开主窗口或退出。")
+        else:
+            self.controller.quit()
 
     # ------------------------------------------------------------------ 小部件
     def _page_base(self):
@@ -719,6 +728,9 @@ class MainWindow(QWidget):
         self.cb_autostart = QCheckBox("开机自动启动 WildCode 桌面整理")
         self.cb_autostart.toggled.connect(self._on_autostart_toggled)
         cl.addWidget(self.cb_autostart)
+        self.cb_close_tray = QCheckBox("关闭窗口时收进托盘（关闭则直接退出程序）")
+        self.cb_close_tray.toggled.connect(self._on_close_tray_toggled)
+        cl.addWidget(self.cb_close_tray)
         layout.addWidget(card)
         layout.addStretch(1)
         return page
@@ -828,6 +840,7 @@ class MainWindow(QWidget):
             self.cb_system.setChecked(bool(store.show_system))
             self.cb_auto_update.setChecked(bool(updater.state(store).get("auto", True)))
             self.cb_autostart.setChecked(bool(win32desk.is_autostart_enabled()))
+            self.cb_close_tray.setChecked(bool(store.close_to_tray))
             if storage_on:
                 self.storage_info.setText(
                     "收收纳根目录：%s\n自动收纳：%s · 大小阈值：%s MB · 文件会按类型搬进子目录，可从托盘撤销。"
@@ -883,6 +896,12 @@ class MainWindow(QWidget):
         if self._loading:
             return
         self.controller._toggle_autostart(checked)
+        self.refresh()
+
+    def _on_close_tray_toggled(self, checked):
+        if self._loading:
+            return
+        self.controller._toggle_close_to_tray(checked)
         self.refresh()
 
     def _organize_all(self):

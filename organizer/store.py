@@ -104,6 +104,10 @@ class Store:
         data.setdefault("snap", True)
         if not isinstance(data.get("snap"), bool):
             data["snap"] = True
+        data.setdefault("close_to_tray", True)
+        if not isinstance(data.get("close_to_tray"), bool):
+            data["close_to_tray"] = True
+        data.setdefault("close_to_tray_hinted", False)
         data.setdefault("zones", [])
         data.setdefault("assignments", {})
         data.setdefault("created_at", int(time.time()))
@@ -170,6 +174,15 @@ class Store:
     @snap.setter
     def snap(self, value):
         self.data["snap"] = bool(value)
+
+    @property
+    def close_to_tray(self):
+        """点主窗口关闭按钮时是收进托盘还是直接退出。"""
+        return bool(self.data.get("close_to_tray", True))
+
+    @close_to_tray.setter
+    def close_to_tray(self, value):
+        self.data["close_to_tray"] = bool(value)
 
     @property
     def theme_id(self):

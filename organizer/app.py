@@ -235,6 +235,19 @@ class OrganizerApp(QObject):
         self._fill_theme_menu(theme_menu)
 
         menu.addSeparator()
+        act_auto = QAction("开机自动启动", menu)
+        act_auto.setCheckable(True)
+        act_auto.setChecked(win32desk.is_autostart_enabled())
+        act_auto.triggered.connect(self._toggle_autostart)
+        menu.addAction(act_auto)
+
+        act_close = QAction("关闭窗口时收进托盘", menu)
+        act_close.setCheckable(True)
+        act_close.setChecked(self.store.close_to_tray)
+        act_close.triggered.connect(self._toggle_close_to_tray)
+        menu.addAction(act_close)
+
+        menu.addSeparator()
         act_check = QAction("检查更新（当前 v%s）" % appinfo.version_text(), menu)
         act_check.triggered.connect(lambda: self.check_updates(manual=True))
         menu.addAction(act_check)
@@ -243,13 +256,6 @@ class OrganizerApp(QObject):
         act_auto_upd.setChecked(bool(updater.state(self.store).get("auto", True)))
         act_auto_upd.triggered.connect(self._toggle_auto_update)
         menu.addAction(act_auto_upd)
-
-        menu.addSeparator()
-        act_auto = QAction("开机自动启动", menu)
-        act_auto.setCheckable(True)
-        act_auto.setChecked(win32desk.is_autostart_enabled())
-        act_auto.triggered.connect(self._toggle_autostart)
-        menu.addAction(act_auto)
 
         menu.addSeparator()
         act_quit = QAction("退出桌面整理", menu)
@@ -317,6 +323,13 @@ class OrganizerApp(QObject):
         """开发自检/自动化环境里不自动联网查更新。"""
         keys = ("WC_ORGANIZER_DIAG", "WC_ORGANIZER_SHOT", "WC_ORGANIZER_EXIT", "WC_ORGANIZER_NO_UPDATE", "WC_ORGANIZER_WIN_SHOT")
         return any(os.environ.get(key) for key in keys)
+
+    def _toggle_close_to_tray(self, checked):
+        self.store.close_to_tray = bool(checked)
+        self.store.save()
+        self._sync_tray_menu()
+        self._refresh_window()
+        self.notify("已开启关闭窗口时收进托盘" if checked else "已关闭：点关闭按钮直接退出程序")
 
     def _toggle_snap(self, checked):
         self.store.snap = bool(checked)
