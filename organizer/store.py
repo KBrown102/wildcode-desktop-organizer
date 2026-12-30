@@ -329,24 +329,59 @@ class Store:
         return False
 
     def layout_zones(self, work, heights=None):
-        """按列流式排列：先竖着填满一列，再换下一列。heights: {zid: px}。"""
+        """把全部分区排开不重叠：优先按期望高度分列；列数超一屏时压矮均摊，绝不折回覆盖。
+
+        heights: {zid: px}，只作为期望高度。
+        """
+        n = len(self.zones)
+        if n == 0:
+            return
         margin = 16
         gap = 14
         w = ZONE_W
         left = work.x() + margin
         top = work.y() + margin
-        col_h = work.height() - margin * 2
-        cols = max(1, (work.width() - margin * 2 + gap) // (w + gap))
-        x = left
-        y = top
+        avail_w = max(w, work.width() - margin * 2)
+        col_h = max(HEADER_H, work.height() - margin * 2)
+        max_cols = max(1, (avail_w + gap) // (w + gap))
+        desired = {}
         for zone in self.zones:
-            h = (heights or {}).get(zone["id"], zone.get("h", 300))
-            h = int(max(HEADER_H, min(h, col_h)))
-            if y + h > top + col_h and y > top:
-                x += w + gap
+            h = int((heights or {}).get(zone["id"], zone.get("h", 300)))
+            desired[zone["id"]] = max(HEADER_H, min(h, col_h))
+        # 先按期望高度竖着装列，能几列装下就几列，不白白压矮分区
+        columns = []
+        current = []
+        used = 0
+        for zone in self.zones:
+            h = desired[zone["id"]]
+            need = (gap if current else 0) + h
+            if current and used + need > col_h:
+                columns.append(current)
+                current = []
+                used = 0
+                need = h
+            current.append(zone)
+            used += need
+        if current:
+            columns.append(current)
+        if len(columns) <= max_cols:
+            for col_idx, col_zones in enumerate(columns):
+                x = left + col_idx * (w + gap)
                 y = top
-                if x + w > left + cols * (w + gap) - gap:
-                    x = left
-                    # 一屏排不下就允许叠在左上角，用户可以自己拖开
+                for zone in col_zones:
+                    h = desired[zone["id"]]
+                    zone["x"], zone["y"], zone["w"], zone["h"] = int(x), int(y), int(w), int(h)
+                    y += h + gap
+            return
+        # 期望高度需要的列数超出一屏：固定用最大列数，按每列行数均摊高度，保证不重叠也不出屏
+        cols = min(n, max_cols)
+        rows = (n + cols - 1) // cols
+        max_h = max(HEADER_H, (col_h - (rows - 1) * gap) // rows)
+        col_ys = {}
+        for idx, zone in enumerate(self.zones):
+            col = idx // rows
+            x = left + col * (w + gap)
+            y = col_ys.get(col, top)
+            h = max(HEADER_H, min(desired[zone["id"]], max_h))
             zone["x"], zone["y"], zone["w"], zone["h"] = int(x), int(y), int(w), int(h)
-            y += h + gap
+            col_ys[col] = y + h + gap

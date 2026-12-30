@@ -802,6 +802,31 @@ def _tests():
               probe_results == expected, probe_results)
         fits = all(z["x"] >= 0 and z["y"] >= 0 and z["y"] + z["h"] <= overlay.height() - 8 for z in store.zones)
         check("一键整理后分区都在屏幕内", fits, [(z["name"], z["x"], z["y"], z["h"]) for z in store.zones])
+
+        def _zone_overlaps(zones):
+            hits = []
+            for i, a in enumerate(zones):
+                for b in zones[i + 1:]:
+                    if not (a["x"] + a["w"] <= b["x"] or b["x"] + b["w"] <= a["x"]
+                            or a["y"] + a["h"] <= b["y"] or b["y"] + b["h"] <= a["y"]):
+                        hits.append((a["name"], b["name"]))
+            return hits
+
+        check("一键整理后分区互不重叠", not _zone_overlaps(store.zones), _zone_overlaps(store.zones))
+        # 分区多、屏幕矮时，列排满也不能折回左上角叠在一起
+        probe_path = os.path.join(OUT, "layout_probe.json")
+        if os.path.exists(probe_path):
+            os.remove(probe_path)
+        probe_store = store_mod.Store(probe_path)
+        for idx in range(14):
+            probe_store.zones.append(store_mod.make_zone("probe:%d" % idx, "测试%d" % idx, 24, 24, 200, 300))
+        probe_work = QRect(0, 0, 1920, 720)
+        probe_store.layout_zones(probe_work, {z["id"]: 500 for z in probe_store.zones})
+        probe_fits = all(z["x"] >= 0 and z["y"] >= 0 and z["x"] + z["w"] <= probe_work.width()
+                         and z["y"] + z["h"] <= probe_work.height() for z in probe_store.zones)
+        check("分区多且屏幕矮时仍然排开不重叠",
+              probe_fits and not _zone_overlaps(probe_store.zones),
+              _zone_overlaps(probe_store.zones) or [(z["name"], z["x"], z["y"], z["w"], z["h"]) for z in probe_store.zones])
         _save_shot("05_organized")
     finally:
         for path in created_probes:
