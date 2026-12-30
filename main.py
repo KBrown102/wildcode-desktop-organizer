@@ -40,7 +40,27 @@ def main():
 
     _setup_logging(store_mod.config_dir())
 
-    from PySide6.QtCore import QLockFile
+    # 守护进程兜底：主程序被强杀 / 崩溃后，清掉桌面列表裁剪区域并把停放图标放回原位。
+    # 放在 QApplication 和单实例锁之前，不启动界面、不抢锁。
+    if "--restore-park" in sys.argv:
+        try:
+            from organizer import nativepark
+            nativepark.restore_state()
+            # 崩溃后配置里还留着上一轮的停放前坐标；不清掉的话，用户之后自己挪过图标，
+            # 下次启动退出会按旧坐标把它拉回去。
+            try:
+                st = store_mod.Store()
+                if st.native_positions:
+                    st.native_positions.clear()
+                    st.save()
+            except Exception:  # noqa: BLE001
+                import logging
+                logging.getLogger("wc_organizer").exception("clear stale native positions failed")
+        except Exception:  # noqa: BLE001
+            import logging
+            logging.getLogger("wc_organizer").exception("restore park failed")
+        return 0
+
     from PySide6.QtWidgets import QApplication
 
     app = QApplication(sys.argv)
@@ -64,10 +84,12 @@ def main():
             logging.getLogger("wc_organizer").error("uninstall restore failed:\n%s", detail)
             return 1
 
-    lock = QLockFile(os.path.join(store_mod.config_dir(), "app.lock"))
-    lock.setStaleLockTime(30000)
-    if not lock.tryLock(0):
-        _message("WildCode 桌面整理", "已经在运行了。\n看看屏幕右下角的托盘图标（黑金四格），单击可以开关整理，双击打开主窗口。")
+    # 单实例保护：Windows 命名内核互斥体（进程退出/崩溃由系统自动释放，不留死锁）
+    from organizer import singleton
+    if not singleton.acquire():
+        # 已有实例在跑：先试着让它把主窗口弹出来，连不上再提示
+        if not singleton.notify_existing():
+            _message("WildCode 桌面整理", "已经在运行了。\n看看屏幕右下角的托盘图标（黑金四格），单击可以开关整理，双击打开主窗口。")
         return 0
 
     try:
@@ -83,7 +105,7 @@ def main():
         return 1
     finally:
         try:
-            lock.unlock()
+            singleton.release()
         except Exception:  # noqa: BLE001
             pass
 

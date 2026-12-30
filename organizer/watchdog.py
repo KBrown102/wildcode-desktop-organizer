@@ -19,7 +19,7 @@ from . import store as store_mod
 log = logging.getLogger("wc_organizer")
 
 # 只写 ASCII，避免 Windows PowerShell 5.1 读 UTF-8 无 BOM 脚本时中文乱码
-_PS_SCRIPT = r"""param([int]$ParentPid)
+_PS_SCRIPT = r"""param([int]$ParentPid, [string]$RestoreExe = "")
 $ErrorActionPreference = 'SilentlyContinue'
 try {
     $p = Get-Process -Id $ParentPid -ErrorAction Stop
@@ -66,6 +66,11 @@ public static class WcIconGuard {
 }
 "@
 [WcIconGuard]::Restore()
+if ($RestoreExe -and (Test-Path -LiteralPath $RestoreExe)) {
+    try {
+        Start-Process -FilePath $RestoreExe -ArgumentList '--restore-park' -WindowStyle Hidden -Wait
+    } catch {}
+}
 """
 
 
@@ -117,6 +122,8 @@ def start(parent_pid=None, detach=True):
             "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass",
             "-File", path, "-ParentPid", str(pid),
         ]
+        if getattr(sys, "frozen", False):
+            cmd += ["-RestoreExe", sys.executable]
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) if detach else 0
         proc = subprocess.Popen(
             cmd,

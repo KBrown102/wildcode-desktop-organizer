@@ -42,6 +42,9 @@ for _kind, (_zid, _name) in SMART_ZONE_SPECS.items():
 SMART_ZONE_LABELS = {kind: name for kind, (_zid, name) in SMART_ZONE_SPECS.items()}
 
 ZONE_W = 372
+# 特殊「桌面区」：不归任何分区，图标自由留在桌面空白处
+DESKTOP_ZONE = "__desktop__"
+DESKTOP_ZONE_LABEL = "桌面（不分组）"
 HEADER_H = 44
 CELL_W = 88
 CELL_H = 98
@@ -121,6 +124,11 @@ class Store:
         data.setdefault("close_to_tray_hinted", False)
         data.setdefault("zones", [])
         data.setdefault("assignments", {})
+        if not isinstance(data.get("desktop_pos"), dict):
+            data["desktop_pos"] = {}
+        if not isinstance(data.get("native_pos"), dict):
+            data["native_pos"] = {}
+        data.setdefault("native_mapping", False)
         data.setdefault("created_at", int(time.time()))
         data.setdefault("update", {"auto": True, "interval_hours": 24, "last_check": 0, "skipped": ""})
         data.setdefault("storage", {})
@@ -156,6 +164,35 @@ class Store:
     @property
     def assignments(self):
         return self.data["assignments"]
+
+    @property
+    def desktop_positions(self):
+        return self.data.setdefault("desktop_pos", {})
+
+    def set_desktop_pos(self, key, x, y):
+        self.desktop_positions[key] = [int(x), int(y)]
+
+    def pop_desktop_pos(self, key):
+        self.desktop_positions.pop(key, None)
+
+    @property
+    def native_positions(self):
+        """已分组图标停放前在系统桌面上的原始坐标：key -> [x, y]。"""
+        return self.data.setdefault("native_pos", {})
+
+    def set_native_pos(self, key, x, y):
+        self.native_positions[key] = [int(x), int(y)]
+
+    def pop_native_pos(self, key):
+        self.native_positions.pop(key, None)
+
+    @property
+    def native_mapping(self):
+        return bool(self.data.get("native_mapping", False))
+
+    @native_mapping.setter
+    def native_mapping(self, value):
+        self.data["native_mapping"] = bool(value)
 
     @property
     def first_run(self):
@@ -241,11 +278,8 @@ class Store:
         self.zones.append(zone)
         return zone
 
-    def zone_for(self, key, category, name=""):
-        """某个桌面项现在归哪个分区：显式指派 > 语义分区 > 按类型 > 其他。"""
-        zid = self.assignments.get(key)
-        if zid and self.zone(zid) is not None:
-            return zid
+    def auto_zone_for(self, category):
+        """按类型 / 语义算默认要进的分区（只用于一键整理，不再作为隐式归类）。"""
         if category in SMART_ZONE_SPECS:
             smart = self.category_zone_id(category)
             if smart:
@@ -258,19 +292,39 @@ class Store:
             return other["id"]
         return self.zones[0]["id"] if self.zones else None
 
+    def zone_for(self, key, category=None, name=""):
+        """某个桌面项现在归哪个分区：只认映射表里的显式分组；没进映射表的留在原生桌面。"""
+        zid = self.assignments.get(key)
+        if zid and zid != DESKTOP_ZONE and self.zone(zid) is not None:
+            return zid
+        return DESKTOP_ZONE
+
     def assign(self, key, zid, category=None):
-        """把桌面项放进指定分区；放回它本来按类型归类的分区时不记显式指派。"""
-        if not key or self.zone(zid) is None:
+        """把桌面项放进指定分区：写入映射表（不再靠自动分类隐式归组）。"""
+        if not key:
             return False
-        auto = self.category_zone_id(category) if category else None
-        if auto == zid:
-            self.assignments.pop(key, None)
-        else:
-            self.assignments[key] = zid
+        if zid == DESKTOP_ZONE:
+            self.assignments[key] = DESKTOP_ZONE
+            self.pop_native_pos(key)
+            return True
+        if self.zone(zid) is None:
+            return False
+        self.assignments[key] = zid
+        return True
+
+    def assign_desktop(self, key):
+        """放回桌面自由区：移出映射表分组，由系统原生桌面显示。"""
+        if not key:
+            return False
+        self.assignments[key] = DESKTOP_ZONE
+        self.pop_desktop_pos(key)
+        self.pop_native_pos(key)
         return True
 
     def reset_assign(self, key):
         self.assignments.pop(key, None)
+        self.pop_desktop_pos(key)
+        self.pop_native_pos(key)
 
     def prune_assignments(self, valid_keys):
         """删掉已经不存在的桌面项对应的指派。"""
@@ -279,6 +333,12 @@ class Store:
             if key not in valid_keys:
                 del self.assignments[key]
                 removed += 1
+        for key in list(self.desktop_positions.keys()):
+            if key not in valid_keys:
+                del self.desktop_positions[key]
+        for key in list(self.native_positions.keys()):
+            if key not in valid_keys:
+                del self.native_positions[key]
         return removed
 
     def new_zone(self, name, x=None, y=None, w=ZONE_W, h=None, kind="desktop", path="", cat=""):
@@ -312,6 +372,7 @@ class Store:
         for key, target in list(self.assignments.items()):
             if target == zid:
                 del self.assignments[key]
+                self.pop_native_pos(key)
         return True
 
     # ---------- 布局 ----------
@@ -328,14 +389,20 @@ class Store:
             self.zones.append(zone)
         return False
 
-    def layout_zones(self, work, heights=None):
+    def layout_zones(self, work, heights=None, first_ids=None):
         """把全部分区排开不重叠：优先按期望高度分列；列数超一屏时压矮均摊，绝不折回覆盖。
 
         heights: {zid: px}，只作为期望高度。
+        first_ids: 需要优先摆到最前面的分区 id（例如一键整理时把系统分区放左上角）。
         """
         n = len(self.zones)
         if n == 0:
             return
+        ordered = list(self.zones)
+        if first_ids:
+            front = [z for fid in first_ids for z in ordered if z["id"] == fid]
+            front_ids = {z["id"] for z in front}
+            ordered = front + [z for z in ordered if z["id"] not in front_ids]
         margin = 16
         gap = 14
         w = ZONE_W
@@ -352,7 +419,7 @@ class Store:
         columns = []
         current = []
         used = 0
-        for zone in self.zones:
+        for zone in ordered:
             h = desired[zone["id"]]
             need = (gap if current else 0) + h
             if current and used + need > col_h:
@@ -378,7 +445,7 @@ class Store:
         rows = (n + cols - 1) // cols
         max_h = max(HEADER_H, (col_h - (rows - 1) * gap) // rows)
         col_ys = {}
-        for idx, zone in enumerate(self.zones):
+        for idx, zone in enumerate(ordered):
             col = idx // rows
             x = left + col * (w + gap)
             y = col_ys.get(col, top)

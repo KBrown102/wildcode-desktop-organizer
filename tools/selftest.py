@@ -25,6 +25,8 @@ if BASE not in sys.path:
 # 自检不起自动更新检查（不联网、不弹更新对话框），也不自动弹出首次运行主窗口
 os.environ["WC_ORGANIZER_NO_UPDATE"] = "1"
 os.environ.setdefault("WC_ORGANIZER_DIAG", "1")
+# 自检跑在假桌面目录里，绝不能去改用户真实桌面的系统图标列表/裁剪区域
+os.environ["WC_ORGANIZER_DISABLE_NATIVE"] = "1"
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, Qt, QTimer
 from PySide6.QtGui import QMouseEvent
@@ -470,7 +472,7 @@ def _tests():
     # ---------- 窗口与桌面层 ----------
     lv = win32desk.find_desktop_listview()
     check("桌面图标列表视图存在", bool(lv), lv)
-    check("开启整理后系统桌面图标被隐藏", not bool(u.IsWindowVisible(lv)))
+    check("开启整理后系统桌面图标列表保持原生显示（不再整体隐藏）", bool(u.IsWindowVisible(lv)))
     hwnd = int(overlay.winId())
     ex = win32desk.GetWindowLongPtrW(hwnd, win32desk.GWL_EXSTYLE)
     check("overlay 是工具窗口（不进任务栏）", bool(ex & win32desk.WS_EX_TOOLWINDOW))
@@ -491,8 +493,11 @@ def _tests():
           ctrl._watchdog is not None and wd_ok,
           (getattr(ctrl._watchdog, "pid", None), watchdog.script_path()))
 
-    # ---------- 首次布局 ----------
+    # ---------- 首次布局 / 映射表 ----------
     check("默认建立 8 个分区", len(store.zones) == 8, [z["name"] for z in store.zones])
+    check("首次运行已把原有分组写进显式映射表",
+          store.native_mapping and len(store.assignments) >= len(ctrl.items) - 2,
+          (store.native_mapping, len(store.assignments), len(ctrl.items)))
     p_prog = overlay.panels["sys:program"]
     p_other = overlay.panels["sys:other"]
     prog_total = sum(1 for it in ctrl.items if it.kind == "program")
@@ -501,9 +506,11 @@ def _tests():
           "h=%s max_scroll=%s" % (p_prog.height(), p_prog.icon_view._max_scroll()))
     sys_panel = overlay.panels["sys:system"]
     check("系统分区含 此电脑/回收站/控制面板/网络", len(sys_panel.shown) == 4, [it.name for it in sys_panel.shown])
+    check("未进映射表的桌面项不显示在分区里，留在原生桌面",
+          not any(it.key in store.assignments for it in ctrl.items if store.zone_for(it.key, it.kind, it.name) == store_mod.DESKTOP_ZONE))
     _save_shot("01_default")
 
-    # ---------- 指派 / 放回 ----------
+    # ---------- 指派 / 移出分组（放回原生桌面） ----------
     item = p_prog.shown[0]
     n_prog, n_other = len(p_prog.shown), len(p_other.shown)
     overlay.assign_item_to_zone(item.key, "sys:other")
@@ -511,12 +518,115 @@ def _tests():
           len(p_prog.shown) == n_prog - 1 and len(p_other.shown) == n_other + 1)
     check("指派写入 assignments", store.assignments.get(item.key) == "sys:other")
     overlay.reset_item(item.key)
-    check("放回自动分类后恢复", len(p_prog.shown) == n_prog and item.key not in store.assignments)
+    check("移出分组后从分区消失、映射表移除对应项（回到原生桌面）",
+          len(p_prog.shown) == n_prog - 1 and item.key not in store.assignments
+          and not any(it.key == item.key for it in p_prog.shown))
+    overlay.assign_item_to_zone(item.key, "sys:program")
+    check("重新拖回分区后恢复映射", store.assignments.get(item.key) == "sys:program"
+          and len(p_prog.shown) == n_prog)
+
+    # ---------- 原生桌面 <-> 分区双向拖动语义（原生桌面由系统处理，这里验证映射结果） ----------
+    from PySide6.QtCore import QMimeData
+    from PySide6.QtGui import QDropEvent
+    from organizer.widgets import MIME_ITEM
+    fallback_pt = overlay.mapToGlobal(QPoint(overlay.width() - 160, overlay.height() // 2))
+    overlay.drop_key_to_desktop_at(item.key, fallback_pt)
+    check("分区图标放回桌面：映射改为桌面不分组、分区里移除",
+          store.assignments.get(item.key) == store_mod.DESKTOP_ZONE
+          and not any(it.key == item.key for it in p_prog.shown))
+    overlay.organize_all()
+    p_prog = overlay.panels["sys:program"]
+    check("一键整理保留手动放回桌面的图标",
+          store.assignments.get(item.key) == store_mod.DESKTOP_ZONE
+          and not any(it.key == item.key for it in p_prog.shown))
+    mime2 = QMimeData()
+    mime2.setData(MIME_ITEM, item.key.encode("utf-8"))
+    target_panel = overlay.panels["sys:other"]
+    panel_drop = QDropEvent(QPointF(40, 60), Qt.DropAction.MoveAction, mime2,
+                            Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+    target_panel.dropEvent(panel_drop)
+    check("桌面图标拖回分区：映射写入目标分区并显示在分区里",
+          store.zone_for(item.key, item.kind, item.name) == "sys:other"
+          and any(it.key == item.key for it in target_panel.shown),
+          (store.assignments.get(item.key), len(target_panel.shown)))
+    overlay.assign_item_to_zone(item.key, "sys:program")
+    check("双向拖动测试后恢复原分区", len(p_prog.shown) == n_prog and item.key in store.assignments)
+
+    # 真实鼠标拖动路径：按下图标 -> 移到桌面空白 -> 松手（内部拖拽，不走 OLE）
+    orig_layer_check = overlay._cursor_on_desktop_layer
+    overlay._cursor_on_desktop_layer = lambda _p: True
+    try:
+        p_prog = overlay.panels["sys:program"]
+        iv = p_prog.icon_view
+        drag_key = p_prog.shown[0].key
+        start_local = iv._cell_rect(0).center()
+        start_g = iv.mapToGlobal(start_local)
+        target_g = overlay.mapToGlobal(QPoint(overlay.width() - 100, overlay.height() - 100))
+        end_local = iv.mapFromGlobal(target_g)
+        QApplication.sendEvent(iv, QMouseEvent(
+            QEvent.Type.MouseButtonPress, QPointF(start_local), QPointF(start_g),
+            Qt.MouseButton.LeftButton, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier))
+        QApplication.sendEvent(iv, QMouseEvent(
+            QEvent.Type.MouseMove, QPointF(end_local), QPointF(target_g),
+            Qt.MouseButton.NoButton, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier))
+        drag_visual_ok = overlay._drag_state is not None and overlay._desk_drop_hover is True
+        QApplication.sendEvent(iv, QMouseEvent(
+            QEvent.Type.MouseButtonRelease, QPointF(end_local), QPointF(target_g),
+            Qt.MouseButton.LeftButton, Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier))
+        check("内部拖拽：拖到桌面空白松手后图标移出分组、放回原生桌面", drag_visual_ok
+              and store.assignments.get(drag_key) == store_mod.DESKTOP_ZONE
+              and not any(it.key == drag_key for it in p_prog.shown)
+              and overlay._drag_state is None,
+              (drag_visual_ok, store.assignments.get(drag_key), overlay._drag_state))
+        overlay.assign_item_to_zone(drag_key, "sys:program")
+        check("内部拖拽测试后恢复原分区", any(it.key == drag_key for it in overlay.panels["sys:program"].shown))
+    finally:
+        overlay._cursor_on_desktop_layer = orig_layer_check
+
+    # ---------- 原生桌面停放纯计算（网格 / 匹配 / 分区停放区 / 面板外空位） ----------
+    from organizer import nativepark
+    fake_icons = [
+        {"index": 0, "name": "甲", "x": 14, "y": 2},
+        {"index": 1, "name": "乙", "x": 90, "y": 2},
+        {"index": 2, "name": "丙", "x": 166, "y": 2},
+    ]
+    fake_items = [type("FakeItem", (), {"key": "k1", "name": "甲"})(),
+                  type("FakeItem", (), {"key": "k2", "name": "乙"})()]
+    m_ok, m_miss = nativepark.match_icons(fake_icons, fake_items)
+    met = nativepark.grid_metrics(fake_icons)
+    check("原生桌面停放：按显示名匹配桌面项",
+          m_ok.get("k1", {}).get("index") == 0 and m_ok.get("k2", {}).get("index") == 1 and not m_miss)
+    check("原生桌面停放：网格间距与锚点推断正确",
+          met == {"anchor_x": 14, "anchor_y": 2, "step_x": 76, "step_y": 100}, met)
+    fake_rect = (16, 16, 388, 360)
+    slots = nativepark.grid_slots_in_rect(fake_rect, met)
+    slots_inside = bool(slots) and all(
+        nativepark.point_icon_rect(x, y, met)[0] >= fake_rect[0]
+        and nativepark.point_icon_rect(x, y, met)[1] >= fake_rect[1]
+        and nativepark.point_icon_rect(x, y, met)[2] <= fake_rect[2]
+        and nativepark.point_icon_rect(x, y, met)[3] <= fake_rect[3]
+        for x, y in slots)
+    check("原生桌面停放：分组图标停车格完整落在面板矩形内", slots_inside and len(slots) >= 4,
+          (len(slots), slots[:3]))
+    free = nativepark.free_slots_outside_rects([(0, 0, 1600, 1000)], (0, 0, 1920, 1080), met, limit=4)
+    free_ok = len(free) == 4 and all(
+        not nativepark.rect_intersects(nativepark.point_icon_rect(x, y, met), (0, 0, 1600, 1000))
+        for x, y in free)
+    check("原生桌面停放：未分组图标空位避开所有面板矩形", free_ok, free[:2])
+
+    # ---------- 单实例保护：已有实例在跑时，第二个进程拿不到锁 ----------
+    probe_lock = (
+        "import sys; sys.path.insert(0, %r); from organizer import singleton; "
+        "sys.exit(0 if singleton.acquire() else 2)" % BASE
+    )
+    proc = subprocess.run([sys.executable, "-c", probe_lock], capture_output=True, text=True, timeout=20)
+    check("单实例锁生效：主程序运行时第二个进程无法启动第二个实例", proc.returncode == 2,
+          (proc.returncode, (proc.stderr or "")[-200:]))
 
     # 锁定的分区拒收
     p_other.zone["locked"] = True
     overlay.assign_item_to_zone(item.key, "sys:other")
-    check("锁定的分区拒收拖入", item.key not in store.assignments)
+    check("锁定的分区拒收拖入", store.assignments.get(item.key) != "sys:other")
     p_other.zone["locked"] = False
     p_other.update()
 
@@ -737,10 +847,21 @@ def _tests():
 
     # ---------- 新建 / 改名 / 删除分区 ----------
     count_before = len(store.zones)
+    zones_before_new = [dict(z) for z in store.zones]
     overlay.new_zone()
     check("新建分区后多一个面板", len(store.zones) == count_before + 1 and len(overlay.panels) == count_before + 1)
     new_zone = store.zones[-1]
     new_panel = overlay.panels[new_zone["id"]]
+    work_bounds = overlay.snap_bounds()
+    in_view = (new_zone["x"] >= work_bounds.left() and new_zone["y"] >= work_bounds.top()
+               and new_zone["x"] + new_zone["w"] <= work_bounds.right()
+               and new_zone["y"] + new_zone["h"] <= work_bounds.bottom())
+    hits_old = any(not (new_zone["x"] + new_zone["w"] <= old["x"] or old["x"] + old["w"] <= new_zone["x"]
+                        or new_zone["y"] + new_zone["h"] <= old["y"] or old["y"] + old["h"] <= new_zone["y"])
+                   for old in zones_before_new)
+    check("新建分区立刻出现在屏幕可见空地、不压住已有分区",
+          in_view and not hits_old and new_panel.isVisible(),
+          (new_zone["x"], new_zone["y"], new_zone["w"], new_zone["h"], in_view, hits_old))
     if new_panel._rename_edit is not None:
         new_panel._rename_edit.setText("自建分区")
         new_panel._commit_rename()
@@ -751,8 +872,12 @@ def _tests():
     _save_shot("04_new_zone")
     ctrl._confirm = lambda *a, **k: True
     overlay.delete_zone(new_zone["id"])
-    check("删除分区后图标回到自动分类",
-          store.zone(new_zone["id"]) is None and len(store.zones) == count_before and item2.key not in store.assignments)
+    check("删除分区后图标移出分组、回到原生桌面",
+          store.zone(new_zone["id"]) is None and len(store.zones) == count_before
+          and item2.key not in store.assignments
+          and not any(it.key == item2.key for it in overlay.panels["sys:program"].shown))
+    overlay.assign_item_to_zone(item2.key, "sys:program")
+    check("删除分区后的图标可重新拖回程序分区", len(p_prog.shown) == prog_total)
 
     # ---------- 一键整理（保留手动指派 + 智能语义分类） ----------
     check("快捷方式语义分类：微信/QQ 归社交，QQ音乐归影音，QQ炫舞归游戏",
@@ -813,6 +938,12 @@ def _tests():
             return hits
 
         check("一键整理后分区互不重叠", not _zone_overlaps(store.zones), _zone_overlaps(store.zones))
+        sys_zone = store.zone("sys:system")
+        min_zone_x = min(z["x"] for z in store.zones)
+        min_zone_y = min(z["y"] for z in store.zones)
+        check("一键整理后系统分区放在左上角",
+              sys_zone is not None and sys_zone["x"] == min_zone_x and sys_zone["y"] == min_zone_y,
+              (sys_zone["x"], sys_zone["y"], min_zone_x, min_zone_y))
         # 分区多、屏幕矮时，列排满也不能折回左上角叠在一起
         probe_path = os.path.join(OUT, "layout_probe.json")
         if os.path.exists(probe_path):
@@ -836,6 +967,110 @@ def _tests():
                 pass
         ctrl.rescan(force=True)
 
+    # ---------- 从别处复制文件 / 图标粘贴到桌面 ----------
+    from PySide6.QtCore import QUrl
+
+    def _set_clipboard_hdrop(paths):
+        """按 Windows 资源管理器的真实格式 CF_HDROP 写文件剪贴板。"""
+        import struct
+        u = win32desk.user32
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        u.OpenClipboard.argtypes = [ctypes.c_void_p]
+        u.OpenClipboard.restype = ctypes.c_int
+        u.EmptyClipboard.argtypes = []
+        u.EmptyClipboard.restype = ctypes.c_int
+        u.SetClipboardData.argtypes = [ctypes.c_uint, ctypes.c_void_p]
+        u.SetClipboardData.restype = ctypes.c_void_p
+        u.CloseClipboard.argtypes = []
+        u.CloseClipboard.restype = ctypes.c_int
+        k32.GlobalAlloc.argtypes = [ctypes.c_uint, ctypes.c_size_t]
+        k32.GlobalAlloc.restype = ctypes.c_void_p
+        k32.GlobalLock.argtypes = [ctypes.c_void_p]
+        k32.GlobalLock.restype = ctypes.c_void_p
+        k32.GlobalUnlock.argtypes = [ctypes.c_void_p]
+        k32.GlobalUnlock.restype = ctypes.c_int
+        payload = struct.pack("<IiiII", 20, 0, 0, 0, 1) + (
+            "".join(str(p) + "\0" for p in paths) + "\0").encode("utf-16-le")
+        hmem = k32.GlobalAlloc(0x0002, len(payload))
+        ptr = k32.GlobalLock(hmem)
+        ctypes.memmove(ptr, payload, len(payload))
+        k32.GlobalUnlock(hmem)
+        opened = False
+        for _ in range(10):
+            if u.OpenClipboard(None):
+                opened = True
+                break
+            time.sleep(0.03)
+        assert opened
+        try:
+            u.EmptyClipboard()
+            u.SetClipboardData(15, hmem)
+        finally:
+            u.CloseClipboard()
+
+    fake_desktop = items_mod.desktop_dirs()[0]
+    paste_src = os.path.join(OUT, "wc_自检_粘贴.txt")
+    with open(paste_src, "w", encoding="utf-8") as fh:
+        fh.write("paste me")
+    paste_dst = os.path.join(fake_desktop, "wc_自检_粘贴.txt")
+    paste_dup = os.path.join(fake_desktop, "wc_自检_粘贴 - 副本.txt")
+    check("原生桌面接管 Ctrl+V：程序不再安装全局粘贴钩子",
+          getattr(ctrl, "_paste_hook", None) is None)
+    # 真实资源管理器剪贴板格式：只有 CF_HDROP，不走 Qt MIME
+    _set_clipboard_hdrop([paste_src])
+    check("系统剪贴板 CF_HDROP 能读出复制的文件路径",
+          [os.path.normcase(x) for x in win32desk.read_clipboard_files()]
+          == [os.path.normcase(paste_src)], win32desk.read_clipboard_files())
+    try:
+        n1 = ctrl.paste_files_to_desktop()
+        key1 = os.path.normcase(os.path.abspath(paste_dst))
+        paste_item = next((it for it in ctrl.items if it.key == key1), None)
+        check("复制文件后粘贴到桌面：文件落到桌面目录并留在原生桌面（不进任何分组）",
+              n1 == 1 and os.path.isfile(paste_dst) and paste_item is not None
+              and store.zone_for(key1) == store_mod.DESKTOP_ZONE
+              and not any(it.key == key1 for panel in overlay.panels.values() for it in panel.shown),
+              (n1, os.path.exists(paste_dst), bool(paste_item), store.assignments.get(key1)))
+        # 从桌面子文件夹复制回桌面、根目录已有同名同内容文件：不生成副本，直接把已有图标放回桌面自由区
+        same_src_dir = os.path.join(fake_desktop, "wc_回贴源")
+        os.makedirs(same_src_dir, exist_ok=True)
+        same_src = os.path.join(same_src_dir, "wc_自检_回贴.txt")
+        same_dst = os.path.join(fake_desktop, "wc_自检_回贴.txt")
+        with open(same_src, "w", encoding="utf-8") as fh:
+            fh.write("same")
+        with open(same_dst, "w", encoding="utf-8") as fh:
+            fh.write("same")
+        ctrl.rescan(force=True)
+        same_key = os.path.normcase(os.path.abspath(same_dst))
+        _set_clipboard_hdrop([same_src])
+        n_same = ctrl.paste_files_to_desktop()
+        check("桌面子文件夹里的同名同内容文件复制回桌面：不生成副本并留在原生桌面",
+              n_same == 1 and not os.path.exists(os.path.join(fake_desktop, "wc_自检_回贴 - 副本.txt"))
+              and store.zone_for(same_key) == store_mod.DESKTOP_ZONE
+              and not any(it.key == same_key for panel in overlay.panels.values() for it in panel.shown),
+              (n_same, store.assignments.get(same_key)))
+        # 内容不同的同名文件：生成「副本」
+        with open(paste_src, "w", encoding="utf-8") as fh:
+            fh.write("paste me version 2")
+        _set_clipboard_hdrop([paste_src])
+        n2 = ctrl.paste_files_to_desktop()
+        check("桌面已有同名但内容不同的文件时生成副本",
+              n2 == 1 and os.path.isfile(paste_dup), (n2, os.path.exists(paste_dup)))
+        try:
+            os.remove(same_src)
+            os.rmdir(same_src_dir)
+        except OSError:
+            pass
+        if os.path.exists(same_dst):
+            os.remove(same_dst)
+    finally:
+        ctrl.qapp.clipboard().clear()
+        for path in (paste_dst, paste_dup, paste_src):
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+        ctrl.rescan(force=True)
+
     # ---------- 桌面项变化监听 ----------
     desktop = items_mod_desktop_dir()
     probe = os.path.join(desktop, "wc_自检临时.txt")
@@ -846,8 +1081,10 @@ def _tests():
         created = True
         changed = ctrl.rescan()
         found = any(it.name == "wc_自检临时.txt" for it in ctrl.items)
-        check("桌面上新建文件会被自动发现并归到文档分区",
-              changed and found and any(it.name == "wc_自检临时.txt" for it in overlay.panels["sys:doc"].shown))
+        probe_key = os.path.normcase(os.path.abspath(probe))
+        check("桌面上新建文件会被自动发现并留在原生桌面（不强行塞进文档分区）",
+              changed and found and store.zone_for(probe_key) == store_mod.DESKTOP_ZONE
+              and not any(it.name == "wc_自检临时.txt" for panel in overlay.panels.values() for it in panel.shown))
     finally:
         if created and os.path.exists(probe):
             os.remove(probe)
@@ -860,10 +1097,10 @@ def _tests():
     # ---------- 退出整理 / 再开启 ----------
     ctrl.set_active(False)
     lv2 = win32desk.find_desktop_listview()
-    check("关闭整理：overlay 隐藏、系统桌面图标恢复", (not overlay.isVisible()) and bool(u.IsWindowVisible(lv2)))
+    check("关闭整理：overlay 隐藏、系统桌面图标正常显示", (not overlay.isVisible()) and bool(u.IsWindowVisible(lv2)))
     ctrl.set_active(True)
     lv3 = win32desk.find_desktop_listview()
-    check("重新开启：overlay 显示、系统图标再次隐藏", overlay.isVisible() and not bool(u.IsWindowVisible(lv3)))
+    check("重新开启：overlay 显示、系统桌面图标列表仍保持显示", overlay.isVisible() and bool(u.IsWindowVisible(lv3)))
 
     # ---------- 配置落盘 ----------
     path = store.path
@@ -896,7 +1133,7 @@ app.exec()
 try:
     lv = win32desk.find_desktop_listview()
     alive = bool(win32desk.user32.IsWindowVisible(lv))
-    lines.append(("PASS" if alive else "FAIL") + " | 退出应用后系统桌面图标已恢复可见")
+    lines.append(("PASS" if alive else "FAIL") + " | 退出应用后系统桌面图标保持可见")
 except Exception:  # noqa: BLE001
     lines.append("FAIL | 退出检查异常\n" + traceback.format_exc())
 

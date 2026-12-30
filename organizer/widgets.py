@@ -17,8 +17,8 @@ import os
 
 from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import (
-    QAction, QActionGroup, QBrush, QColor, QDrag, QFont, QFontMetrics, QLinearGradient,
-    QPainter, QPainterPath, QPen, QPixmap,
+    QAction, QActionGroup, QBrush, QColor, QCursor, QDrag, QFont, QFontMetrics, QLinearGradient,
+    QPainter, QPainterPath, QPen, QPixmap, QRegion,
 )
 from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QLineEdit, QMenu, QPushButton, QSlider, QVBoxLayout, QWidget
 
@@ -335,18 +335,27 @@ class IconView(QWidget):
         event.accept()
 
     def mouseMoveEvent(self, event):
+        global_pos = event.globalPosition().toPoint()
+        if self._drag_started:
+            self.panel.overlay.update_item_drag(global_pos)
+            event.accept()
+            return
         index = self._index_at(event.position().toPoint())
         if index != self._hover:
             self._hover = index
             self.update()
         if (self._press_button == Qt.MouseButton.LeftButton and self._press_index >= 0
                 and not self._drag_started and self._press_pos is not None):
-            moved = (event.globalPosition().toPoint() - self._press_pos).manhattanLength()
+            moved = (global_pos - self._press_pos).manhattanLength()
             if moved >= 8:
                 self._drag_started = True
-                self._start_drag(self._press_index)
+                self._start_drag(self._press_index, global_pos)
+                self.panel.overlay.update_item_drag(global_pos)
 
     def mouseReleaseEvent(self, event):
+        if self._drag_started:
+            self._drag_started = False
+            self.panel.overlay.finish_item_drag(event.globalPosition().toPoint())
         self._press_button = None
         self._press_index = -1
         self._press_pos = None
@@ -374,22 +383,18 @@ class IconView(QWidget):
             self.panel.show_header_menu(event.globalPos())
         event.accept()
 
-    def _start_drag(self, index):
+    def _start_drag(self, index, global_pos=None):
         if self.panel.zone.get("locked"):
             return
+        if not (0 <= index < len(self.items)):
+            return
         item = self.items[index]
-        drag = QDrag(self)
-        mime = QMimeData()
-        mime.setData(MIME_ITEM, item.key.encode("utf-8"))
-        drag.setMimeData(mime)
-        pix = self.panel.overlay.icons.icon(item).scaled(
-            56, 56, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
-        if not pix.isNull():
-            drag.setPixmap(pix)
-            drag.setHotSpot(QPoint(pix.width() // 2, pix.height() // 2))
-        drag.exec(Qt.DropAction.MoveAction)
-        self._press_button = None
-        self._press_index = -1
+        if global_pos is None:
+            global_pos = QCursor.pos()
+        # 分区与桌面自由区都在同一个全屏 overlay 里，直接用鼠标抓取做内部拖拽，
+        # 不走 Windows OLE 的 QDrag，避免透明桌面层收不到拖放事件、指针出现禁止符号。
+        self.panel.overlay.begin_item_drag(
+            item, global_pos, source_zone=self.panel.zone["id"], source="panel")
 
 
 # ===========================================================================
@@ -590,6 +595,11 @@ class ZonePanel(QWidget):
             h += SEARCH_H
         self.setGeometry(int(self.zone["x"]), int(self.zone["y"]), w, h)
         self._layout_children()
+        try:
+            if self in self.overlay.panels.values():
+                self.overlay.on_panels_changed()
+        except Exception:  # noqa: BLE001
+            pass
 
     def _layout_children(self):
         w, h = self.width(), self.height()
@@ -912,9 +922,11 @@ class ZonePanel(QWidget):
                 return
             if self._grip_at(pos):
                 self._resize_origin = (event.globalPosition().toPoint(), self.zone["w"], self.zone["h"])
+                self.overlay.begin_panel_interaction()
                 return
             if pos.y() < HEADER_H and not self.zone.get("locked"):
                 self._move_origin = (event.globalPosition().toPoint(), self.zone["x"], self.zone["y"])
+                self.overlay.begin_panel_interaction()
                 self.raise_()
                 return
         super().mousePressEvent(event)
@@ -946,6 +958,7 @@ class ZonePanel(QWidget):
                 self.overlay.hide_snap_guides()
             self.zone["x"], self.zone["y"] = int(nx), int(ny)
             self.move(int(nx), int(ny))
+            self.overlay.on_panels_changed()
         elif self._resize_origin is not None:
             origin, ow, oh = self._resize_origin
             delta = event.globalPosition().toPoint() - origin
@@ -966,6 +979,7 @@ class ZonePanel(QWidget):
             self.zone["w"] = int(nw)
             self.zone["h"] = int(nh)
             self.apply_geometry()
+            self.overlay.on_panels_changed()
             self.update()
 
     def mouseReleaseEvent(self, event):
@@ -982,6 +996,8 @@ class ZonePanel(QWidget):
             self._resize_origin = None
             self.overlay.hide_snap_guides()
             self.overlay.store.save()
+            self.overlay.end_panel_interaction()
+            self.overlay.relayout_desktop()
 
     def mouseDoubleClickEvent(self, event):
         pos = event.position().toPoint()
@@ -1014,17 +1030,29 @@ class ZonePanel(QWidget):
             return any(u.isLocalFile() for u in mime.urls())
         return False
 
+    def _is_external_urls(self, mime):
+        return (not mime.hasFormat(MIME_ITEM)) and mime.hasUrls()
+
     def dragEnterEvent(self, event):
+        log.debug("IconView dragEnter zone=%s formats=%s urls=%s", self.zone.get("id"), event.mimeData().formats(), event.mimeData().urls()[:3])
         if self._mime_ok(event.mimeData()):
             self._drop_active = True
             self.update()
-            event.acceptProposedAction()
+            if self._is_external_urls(event.mimeData()):
+                event.setDropAction(Qt.DropAction.CopyAction)
+                event.accept()
+            else:
+                event.acceptProposedAction()
         else:
             event.ignore()
 
     def dragMoveEvent(self, event):
         if self._drop_active:
-            event.acceptProposedAction()
+            if self._is_external_urls(event.mimeData()):
+                event.setDropAction(Qt.DropAction.CopyAction)
+                event.accept()
+            else:
+                event.acceptProposedAction()
 
     def dragLeaveEvent(self, _event):
         if self._drop_active:
@@ -1042,7 +1070,9 @@ class ZonePanel(QWidget):
         elif mime.hasUrls():
             paths = [u.toLocalFile() for u in mime.urls() if u.isLocalFile()]
             self.overlay.drop_paths_to_zone(paths, self.zone["id"])
-            event.acceptProposedAction()
+            # 外部拖拽统一回报复制：桌面项只是被本工具映射停放，不能被资源管理器当成移动而删源文件
+            event.setDropAction(Qt.DropAction.CopyAction)
+            event.accept()
 
     # ---- 菜单 ----
     def show_item_menu(self, item, global_pos):
@@ -1055,6 +1085,7 @@ class ZonePanel(QWidget):
             zones = [{"id": z["id"], "name": z["name"]} for z in store.zones if not storage.is_folder_zone(z)]
         else:
             zones = [{"id": z["id"], "name": z["name"]} for z in store.zones]
+        zones = [{"id": store_mod.DESKTOP_ZONE, "name": store_mod.DESKTOP_ZONE_LABEL}] + zones
         current = self.zone["id"] if folder_item else store.zone_for(item.key, item.kind, item.name)
         try:
             result = shellmenu.show_menu(
@@ -1099,7 +1130,9 @@ class ZonePanel(QWidget):
         move_menu.setStyleSheet(MENU_QSS)
         folder_item = getattr(item, "source", "desktop") == "folder"
         current = self.zone["id"] if folder_item else overlay.store.zone_for(item.key, item.kind, item.name)
-        for z in overlay.store.zones:
+        move_zones = [{"id": store_mod.DESKTOP_ZONE, "name": store_mod.DESKTOP_ZONE_LABEL}]
+        move_zones.extend(overlay.store.zones)
+        for z in move_zones:
             if item.virtual and storage.is_folder_zone(z):
                 continue
             act = QAction(z["name"], move_menu)
@@ -1109,7 +1142,7 @@ class ZonePanel(QWidget):
             move_menu.addAction(act)
 
         if (not folder_item) and item.key in overlay.store.assignments:
-            act_reset = QAction("放回自动分类", menu)
+            act_reset = QAction("移出分组（放回原生桌面）", menu)
             act_reset.triggered.connect(lambda: overlay.reset_item(item.key))
             menu.addAction(act_reset)
 
@@ -1444,7 +1477,23 @@ class OverlayWindow(QWidget):
         self.setGeometry(screen.geometry())
         self.guides = SnapGuides(self)
         self.setMouseTracking(True)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setAcceptDrops(True)
         self.setWindowTitle("WildCode 桌面整理")
+        # 桌面自由区（不归任何分区的图标，画在桌面空白处）
+        self.desktop_items = []
+        self._desk_cells = {}
+        self._desk_hover = None
+        self._desk_selected = set()
+        self._desk_press = None
+        self._desk_drag_started = False
+        self._desk_drop_hover = False
+        self._desk_band_start = None
+        self._desk_band_rect = None
+        self._desk_band_base = set()
+        self._desk_band_ctrl = False
+        self._drag_state = None
+        self._in_interaction = False
 
     # ---- 常用旁路 ----
     @property
@@ -1462,6 +1511,40 @@ class OverlayWindow(QWidget):
             win32desk.pin_desktop_window(int(self.winId()))
         except Exception:  # noqa: BLE001
             pass
+        QTimer.singleShot(0, self.update_input_region)
+
+    # ---- 原生桌面模式：窗口只占各分区面板矩形，其余桌面完全交给 Windows ----
+    def update_input_region(self):
+        if self._in_interaction:
+            return
+        region = QRegion()
+        for panel in self.panels.values():
+            if panel.isVisible():
+                region = region.united(QRegion(panel.geometry()))
+        if region.isEmpty():
+            self.clearMask()
+        else:
+            self.setMask(region)
+
+    def on_panels_changed(self):
+        if not self._in_interaction:
+            self.update_input_region()
+        app = self.app
+        if app is not None and getattr(app, "_native_enabled", False):
+            app._native_sig = None
+            app._native_sync_soon()
+
+    def begin_panel_interaction(self):
+        self._in_interaction = True
+        self.clearMask()
+
+    def end_panel_interaction(self):
+        self._in_interaction = False
+        self.update_input_region()
+        app = self.app
+        if app is not None and getattr(app, "_native_enabled", False):
+            app._native_sig = None
+            app._native_sync_soon()
 
     def closeEvent(self, event):
         # 桌面层窗口被关掉（任务管理器结束任务、外部 WM_CLOSE）时按「退出桌面整理」处理：
@@ -1496,7 +1579,9 @@ class OverlayWindow(QWidget):
             panel.refresh_style()
             panel.show()
             self.panels[zone["id"]] = panel
+        self.update_input_region()
         self.refresh_panels()
+        self.on_panels_changed()
 
     def snap_bounds(self):
         """屏幕可用区（扣掉任务栏）在 overlay 坐标系里的矩形。"""
@@ -1535,10 +1620,14 @@ class OverlayWindow(QWidget):
                 panel.zone = zone
                 panel.apply_geometry()
                 panel.update()
+        self.update_input_region()
+        self.on_panels_changed()
+        self.relayout_desktop()
 
     def refresh_theme(self):
         for panel in self.panels.values():
             panel.refresh_style()
+        self.update()
 
     def set_items(self, items, folder_items=None, folder_missing=None):
         self.items = items
@@ -1553,16 +1642,630 @@ class OverlayWindow(QWidget):
         grouped = {zid: [] for zid in self.panels}
         for item in self.items:
             zid = store.zone_for(item.key, item.kind, item.name)
-            if zid in grouped:
+            if zid != store_mod.DESKTOP_ZONE and zid in grouped:
                 grouped[zid].append(item)
+        # 没归组的图标已经回到系统原生桌面显示，不再由 overlay 重画
+        self.desktop_items = []
+        self._desk_cells = {}
+        self._desk_selected = set()
         for zid, panel in self.panels.items():
             zone = panel.zone
             if storage.is_folder_zone(zone):
                 panel.missing = bool(self.folder_missing.get(zid))
-                panel.set_items(sort_items(self.folder_items.get(zid, []), zone))
+                panel.set_items(sort_items(self.folder_items.get(zid, []), panel.zone))
             else:
                 panel.missing = False
                 panel.set_items(sort_items(grouped[zid], panel.zone))
+        self.update()
+
+    # ---- 桌面自由区：布局 / 绘制 / 交互 ----
+    def _desktop_grid(self):
+        bounds = self.snap_bounds()
+        left = bounds.left() + 8
+        top = bounds.top() + 8
+        cols = max(1, (bounds.width() - 16) // GRID_CELL_W)
+        rows = max(1, (bounds.height() - 16) // GRID_CELL_H)
+        return bounds, left, top, cols, rows
+
+    def _desktop_cell_at(self, col, row):
+        _bounds, left, top, cols, rows = self._desktop_grid()
+        col = max(0, min(int(col), cols - 1))
+        row = max(0, min(int(row), rows - 1))
+        return QRect(left + col * GRID_CELL_W, top + row * GRID_CELL_H, GRID_CELL_W, GRID_CELL_H)
+
+    def _desktop_cell_for_point(self, point):
+        _bounds, left, top, cols, rows = self._desktop_grid()
+        col = max(0, min(int((point.x() - left) // GRID_CELL_W), cols - 1))
+        row = max(0, min(int((point.y() - top) // GRID_CELL_H), rows - 1))
+        return self._desktop_cell_at(col, row)
+
+    def _panel_rects(self):
+        rects = []
+        for panel in self.panels.values():
+            try:
+                rects.append(panel.geometry().adjusted(-6, -6, 6, 6))
+            except Exception:  # noqa: BLE001
+                pass
+        return rects
+
+    def _layout_desktop(self):
+        """给桌面自由区的图标排位：优先用记住的位置，冲突/新图标按空位网格排开。"""
+        cells = {}
+        if not self.desktop_items:
+            self._desk_cells = cells
+            st = self.store
+            for key in list(st.desktop_positions.keys()):
+                if not any(it.key == key for it in self.items):
+                    st.pop_desktop_pos(key)
+            return
+        bounds, left, top, cols, rows = self._desktop_grid()
+        panel_rects = self._panel_rects()
+        occupied = set()
+        pending = []
+        # 第一轮：已记住的位置
+        for item in self.desktop_items:
+            pos = self.store.desktop_positions.get(item.key)
+            placed = False
+            if isinstance(pos, (list, tuple)) and len(pos) >= 2:
+                try:
+                    col = int(round((float(pos[0]) - left) / GRID_CELL_W))
+                    row = int(round((float(pos[1]) - top) / GRID_CELL_H))
+                except (TypeError, ValueError):
+                    col = row = -1
+                if 0 <= col < cols and 0 <= row < rows:
+                    cell = self._desktop_cell_at(col, row)
+                    if (col, row) not in occupied and not any(cell.intersects(pr) for pr in panel_rects):
+                        occupied.add((col, row))
+                        cells[item.key] = cell
+                        placed = True
+            if not placed:
+                pending.append(item)
+        # 第二轮：空位按行优先找，不压到分区面板
+        for item in pending:
+            found = None
+            for row in range(rows):
+                for col in range(cols):
+                    if (col, row) in occupied:
+                        continue
+                    cell = self._desktop_cell_at(col, row)
+                    if any(cell.intersects(pr) for pr in panel_rects):
+                        continue
+                    found = (col, row, cell)
+                    break
+                if found:
+                    break
+            if found is None:
+                # 面板占满屏幕时至少别丢图标，找个没被占用的格子
+                for row in range(rows):
+                    for col in range(cols):
+                        if (col, row) not in occupied:
+                            found = (col, row, self._desktop_cell_at(col, row))
+                            break
+                    if found:
+                        break
+            if found is None:
+                continue
+            col, row, cell = found
+            occupied.add((col, row))
+            cells[item.key] = cell
+            self.store.set_desktop_pos(item.key, cell.x(), cell.y())
+        self._desk_cells = cells
+        if self._desk_selected:
+            self._desk_selected = {k for k in self._desk_selected if k in cells}
+        if self._desk_hover and self._desk_hover not in cells:
+            self._desk_hover = None
+
+    def relayout_desktop(self):
+        self._layout_desktop()
+        self.update()
+
+    def _desktop_item_at(self, pos):
+        point = QPoint(pos)
+        for item in self.desktop_items:
+            cell = self._desk_cells.get(item.key)
+            if cell is not None and cell.contains(point):
+                return item
+        return None
+
+    def _desktop_style(self):
+        try:
+            return theme_mod.resolve_style({}, self.store.theme())
+        except Exception:  # noqa: BLE001
+            return {"accent": "#e8ecf4", "font": 12}
+
+    def paintEvent(self, _event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+        st = self._desktop_style()
+        accent = st.get("accent", "#ffffff")
+        if self.desktop_items:
+            font = QFont(theme_mod.DEFAULT_FONT_FAMILY)
+            font.setPixelSize(max(11, int(st.get("font", 12))))
+            fm = QFontMetrics(font)
+            icon_sz = 52
+            for item in self.desktop_items:
+                cell = self._desk_cells.get(item.key)
+                if cell is None:
+                    continue
+                active = item.key == self._desk_hover or item.key in self._desk_selected
+                if active:
+                    path = QPainterPath()
+                    path.addRoundedRect(QRectF(cell).adjusted(3, 3, -3, -3), 12, 12)
+                    painter.fillPath(path, qcolor(accent, 46))
+                    painter.setPen(QPen(qcolor(accent, 130), 1))
+                    painter.drawPath(path)
+                pix = self.icons.icon(item)
+                icon_rect = QRect(0, 0, icon_sz, icon_sz)
+                icon_rect.moveCenter(QPoint(cell.center().x(), cell.top() + 8 + icon_sz // 2))
+                if pix.width() > 0 and pix.height() > 0:
+                    painter.drawPixmap(icon_rect, pix)
+                painter.setFont(font)
+                text_rect = QRect(cell.left() + 3, cell.top() + 8 + icon_sz + 5, cell.width() - 6, fm.lineSpacing() * 2 + 2)
+                lines = wrap_two_lines(item.name, fm, text_rect.width())
+                line_y = text_rect.top()
+                for line in lines[:2]:
+                    line_rect = QRect(text_rect.left(), line_y, text_rect.width(), fm.lineSpacing())
+                    flags = int(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter)
+                    # 桌面壁纸深浅不定：白色字 + 深色投影，保证看得清
+                    painter.setPen(QColor(0, 0, 0, 190))
+                    painter.drawText(line_rect.translated(1, 1), flags, line)
+                    painter.setPen(QColor(255, 255, 255, 248))
+                    painter.drawText(line_rect, flags, line)
+                    line_y += fm.lineSpacing()
+        band = self._desk_band_rect
+        if band is not None and not band.isEmpty():
+            painter.setBrush(qcolor(accent, 42))
+            painter.setPen(QPen(qcolor(accent, 210), 1, Qt.PenStyle.SolidLine))
+            painter.drawRect(band)
+        state = self._drag_state
+        if state is not None:
+            # 拖拽中：目标为空桌面时给落点格子一个半透明提示
+            if self._desk_drop_hover and state.get("hover_panel") is None:
+                local = self.mapFromGlobal(state["pos"])
+                if self.rect().contains(local):
+                    cell = self._desktop_cell_for_point(local)
+                    path = QPainterPath()
+                    path.addRoundedRect(QRectF(cell).adjusted(2, 2, -2, -2), 12, 12)
+                    painter.fillPath(path, qcolor(accent, 36))
+                    painter.setPen(QPen(qcolor(accent, 150), 1, Qt.PenStyle.DashLine))
+                    painter.drawPath(path)
+            # 跟随指针的图标虚影
+            pix = state.get("pix")
+            if pix is not None and not pix.isNull():
+                local = self.mapFromGlobal(state["pos"])
+                rect = QRect(0, 0, 56, 56)
+                rect.moveCenter(local)
+                painter.setOpacity(0.88)
+                painter.drawPixmap(rect, pix)
+                painter.setOpacity(1.0)
+                extra = len(state.get("keys") or []) - 1
+                if extra > 0:
+                    badge = QRect(rect.right() - 10, rect.top() + 2, 26, 22)
+                    painter.setPen(Qt.PenStyle.NoPen)
+                    painter.setBrush(qcolor(accent, 235))
+                    painter.drawRoundedRect(badge, 10, 10)
+                    painter.setPen(QColor("#11151b"))
+                    bf = QFont(theme_mod.DEFAULT_FONT_FAMILY)
+                    bf.setPixelSize(11)
+                    bf.setBold(True)
+                    painter.setFont(bf)
+                    painter.drawText(badge, int(Qt.AlignmentFlag.AlignCenter), "+%d" % extra)
+        painter.end()
+
+    def mouseMoveEvent(self, event):
+        global_pos = event.globalPosition().toPoint()
+        if self._desk_band_start is not None:
+            if event.buttons() & Qt.MouseButton.LeftButton:
+                pos = event.position().toPoint()
+                diff = pos - self._desk_band_start
+                if diff.manhattanLength() >= 4:
+                    band = QRect(self._desk_band_start, pos).normalized()
+                    self._desk_band_rect = band
+                    picked = {
+                        it.key for it in self.desktop_items
+                        if self._desk_cells.get(it.key) is not None
+                        and self._desk_cells[it.key].intersects(band)
+                    }
+                    self._desk_selected = (set(self._desk_band_base) | picked) if self._desk_band_ctrl else picked
+                self.update()
+                event.accept()
+                return
+            self._desk_band_start = None
+            self._desk_band_rect = None
+        if self._desk_drag_started and self._drag_state is not None:
+            self.update_item_drag(global_pos)
+            event.accept()
+            return
+        pos = event.position().toPoint()
+        item = self._desktop_item_at(pos)
+        key = item.key if item is not None else None
+        if key != self._desk_hover:
+            self._desk_hover = key
+            self.update()
+        if (self._desk_press is not None and not self._desk_drag_started
+                and (global_pos - self._desk_press[1]).manhattanLength() >= 8):
+            press_key = self._desk_press[0]
+            press_item = next((it for it in self.desktop_items if it.key == press_key), None)
+            self._desk_press = None
+            self._desk_drag_started = True
+            if press_item is not None:
+                keys = [it.key for it in self.desktop_items
+                        if it.key in self._desk_selected and it.key in self._desk_cells]
+                if press_key not in keys:
+                    keys = [press_key]
+                self._start_desktop_drag(press_item, global_pos, keys=keys)
+                self.update_item_drag(global_pos)
+        event.accept()
+
+    def _start_desktop_drag(self, item, global_pos=None, keys=None):
+        if global_pos is None:
+            global_pos = QCursor.pos()
+        self.begin_item_drag(item, global_pos, source_zone=None, source="desktop", keys=keys)
+
+    def mousePressEvent(self, event):
+        # 点空白处：取消各分区的选中
+        for panel in self.panels.values():
+            panel.icon_view._selected = None
+            panel.icon_view.update()
+        pos = event.position().toPoint()
+        item = self._desktop_item_at(pos)
+        ctrl = bool(event.modifiers() & Qt.KeyboardModifier.ControlModifier)
+        if event.button() == Qt.MouseButton.LeftButton and item is not None:
+            if ctrl:
+                if item.key in self._desk_selected:
+                    self._desk_selected.discard(item.key)
+                else:
+                    self._desk_selected.add(item.key)
+                self._desk_press = None
+                self._desk_drag_started = False
+                self.update()
+                event.accept()
+                return
+            if item.key not in self._desk_selected:
+                self._desk_selected = {item.key}
+            self._desk_press = (item.key, event.globalPosition().toPoint())
+            self._desk_drag_started = False
+            self.update()
+            event.accept()
+            return
+        if item is None:
+            if event.button() == Qt.MouseButton.LeftButton:
+                self._desk_band_start = pos
+                self._desk_band_rect = None
+                self._desk_band_ctrl = ctrl
+                self._desk_band_base = set(self._desk_selected) if ctrl else set()
+                if not ctrl:
+                    self._desk_selected = set()
+                self._desk_press = None
+            else:
+                self._desk_selected = set()
+            self.setFocus(Qt.FocusReason.MouseFocusReason)
+            self.update()
+        event.accept()
+
+    def keyPressEvent(self, event):
+        if (event.key() == Qt.Key.Key_V
+                and (event.modifiers() & Qt.KeyboardModifier.ControlModifier)):
+            self.app.paste_files_to_desktop()
+            event.accept()
+            return
+        if (event.key() == Qt.Key.Key_A
+                and (event.modifiers() & Qt.KeyboardModifier.ControlModifier)):
+            self._desk_selected = {
+                it.key for it in self.desktop_items if it.key in self._desk_cells
+            }
+            self.update()
+            event.accept()
+            return
+        if event.key() == Qt.Key.Key_Escape:
+            self._desk_band_start = None
+            self._desk_band_rect = None
+            self._desk_selected = set()
+            self.update()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if self._desk_band_start is not None:
+            self._desk_band_start = None
+            self._desk_band_rect = None
+            self._desk_band_base = set()
+            self._desk_band_ctrl = False
+        if self._desk_drag_started or self._drag_state is not None:
+            self.finish_item_drag(event.globalPosition().toPoint())
+        self._desk_press = None
+        self._desk_drag_started = False
+        self.update()
+        event.accept()
+
+    def mouseDoubleClickEvent(self, event):
+        item = self._desktop_item_at(event.position().toPoint())
+        if item is not None and event.button() == Qt.MouseButton.LeftButton:
+            self.app.open_item(item)
+            event.accept()
+
+    def contextMenuEvent(self, event):
+        item = self._desktop_item_at(event.pos())
+        if item is not None:
+            self.show_desktop_item_menu(item, event.globalPos())
+        else:
+            self.app.show_desktop_menu(event.globalPos())
+        event.accept()
+
+    def show_desktop_item_menu(self, item, global_pos):
+        """桌面自由区图标的右键菜单：原生 Shell 菜单 + 本工具的移到分区/刷新。"""
+        store = self.store
+        zones = []
+        for z in store.zones:
+            if item.virtual and storage.is_folder_zone(z):
+                continue
+            zones.append({"id": z["id"], "name": z["name"]})
+        zones = [{"id": store_mod.DESKTOP_ZONE, "name": store_mod.DESKTOP_ZONE_LABEL}] + zones
+        current = store.zone_for(item.key, item.kind, item.name)
+        try:
+            result = shellmenu.show_menu(
+                int(self.winId()), item, global_pos.x(), global_pos.y(),
+                zones=zones, current_zone=current,
+                can_reset=item.key in store.assignments)
+        except Exception:  # noqa: BLE001
+            log.exception("native desktop item menu failed")
+            result = ("fallback", None)
+        if result is None:
+            return
+        action, value = result
+        if action == "zone":
+            self.app.handle_zone_action(item, value)
+        elif action == "reset":
+            self.reset_item(item.key)
+        elif action == "refresh":
+            self.refresh_icon(item.key)
+        elif action == "shell":
+            QTimer.singleShot(450, self.rescan_now)
+        elif action == "fallback":
+            self._show_simple_desktop_menu(item, global_pos)
+
+    def _show_simple_desktop_menu(self, item, global_pos):
+        menu = styled_menu(None)
+        act_open = QAction("打开", menu)
+        act_open.triggered.connect(lambda: self.open_item(item))
+        menu.addAction(act_open)
+        if not item.virtual:
+            act_reveal = QAction("打开所在位置", menu)
+            act_reveal.triggered.connect(lambda: self.reveal_item(item))
+            menu.addAction(act_reveal)
+            act_copy = QAction("复制路径", menu)
+            act_copy.triggered.connect(lambda: self.copy_text(item.path))
+            menu.addAction(act_copy)
+        menu.addSeparator()
+        move_menu = menu.addMenu("移到分区")
+        move_menu.setStyleSheet(MENU_QSS)
+        current = self.store.zone_for(item.key, item.kind, item.name)
+        move_zones = [{"id": store_mod.DESKTOP_ZONE, "name": store_mod.DESKTOP_ZONE_LABEL}] + list(self.store.zones)
+        for z in move_zones:
+            if item.virtual and storage.is_folder_zone(z):
+                continue
+            act = QAction(z["name"], move_menu)
+            act.setCheckable(True)
+            act.setChecked(z["id"] == current)
+            act.triggered.connect(lambda _checked=False, zid=z["id"], it=item: self.assign_or_move_item(it, zid))
+            move_menu.addAction(act)
+        if item.key in self.store.assignments:
+            act_reset = QAction("移出分组（放回原生桌面）", menu)
+            act_reset.triggered.connect(lambda: self.reset_item(item.key))
+            menu.addAction(act_reset)
+        menu.addSeparator()
+        act_refresh = QAction("刷新图标", menu)
+        act_refresh.triggered.connect(lambda: self.refresh_icon(item.key))
+        menu.addAction(act_refresh)
+        menu.exec(global_pos)
+
+    # ---- 内部拖拽（分区 <-> 桌面自由区，全在自己的 overlay 里，不走 OLE）----
+    def _cursor_on_desktop_layer(self, global_pos):
+        """指针位置是否在本程序桌面层（overlay 自己或系统桌面）上，没有被别的软件窗口挡住。"""
+        try:
+            pt = wt.POINT(int(global_pos.x()), int(global_pos.y()))
+            hit = win32desk.user32.WindowFromPoint(pt)
+            if not hit:
+                return self.frameGeometry().contains(global_pos)
+            root = win32desk.user32.GetAncestor(ctypes.c_void_p(hit), 2)  # GA_ROOT
+            root = int(root or hit)
+            if root == int(self.winId()) or int(hit) == int(self.winId()):
+                return True
+            host = win32desk.find_desktop_host()
+            return bool(host and root == int(host))
+        except Exception:  # noqa: BLE001
+            return self.frameGeometry().contains(global_pos)
+
+    def begin_item_drag(self, item, global_pos, source_zone=None, source="panel", keys=None):
+        if item is None:
+            return
+        pix = self.icons.icon(item).scaled(
+            56, 56, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+        self._clear_drag_hover()
+        drag_keys = [item.key]
+        if keys:
+            drag_keys.extend(str(k) for k in keys if k and k != item.key)
+        self._drag_state = {
+            "item": item,
+            "key": item.key,
+            "keys": drag_keys,
+            "pix": pix,
+            "pos": QPoint(int(global_pos.x()), int(global_pos.y())),
+            "source": source,
+            "source_zone": source_zone,
+            "hover_panel": None,
+        }
+        self._desk_drop_hover = False
+        self.update()
+
+    def _clear_drag_hover(self):
+        state = self._drag_state
+        if state is not None:
+            panel = state.get("hover_panel")
+            if panel is not None:
+                try:
+                    panel._drop_active = False
+                    panel.update()
+                except Exception:  # noqa: BLE001
+                    pass
+                state["hover_panel"] = None
+        else:
+            for panel in self.panels.values():
+                if getattr(panel, "_drop_active", False):
+                    panel._drop_active = False
+                    panel.update()
+        self._desk_drop_hover = False
+
+    def update_item_drag(self, global_pos):
+        state = self._drag_state
+        if state is None:
+            return
+        state["pos"] = QPoint(int(global_pos.x()), int(global_pos.y()))
+        allowed = self._cursor_on_desktop_layer(global_pos)
+        target = self.panel_at_global(global_pos) if allowed else None
+        if target is not None and target.zone.get("locked"):
+            target = None
+        if target is not None and state.get("source") == "panel" and target.zone.get("id") == state.get("source_zone"):
+            target = None
+        old_panel = state.get("hover_panel")
+        if old_panel is not None and old_panel is not target:
+            old_panel._drop_active = False
+            old_panel.update()
+        if target is not None:
+            target._drop_active = True
+            target.update()
+            state["hover_panel"] = target
+            self._desk_drop_hover = False
+        else:
+            state["hover_panel"] = None
+            # 只有落在桌面层空白处才提示可放回桌面；指针在别的软件窗口上时不显示落点
+            self._desk_drop_hover = bool(allowed)
+        self.update()
+
+    def finish_item_drag(self, global_pos):
+        state = self._drag_state
+        self._drag_state = None
+        self._clear_drag_hover()
+        self.update()
+        if state is None:
+            return
+        if not self._cursor_on_desktop_layer(global_pos):
+            self.update()
+            return
+        key = state["key"]
+        keys = list(state.get("keys") or [key])
+        panel = self.panel_at_global(global_pos)
+        if panel is not None:
+            if panel.zone.get("locked"):
+                self.app.notify("分区「%s」已锁定，先解锁再放" % panel.zone["name"])
+                return
+            if state.get("source") == "panel" and panel.zone.get("id") == state.get("source_zone"):
+                return
+            for k in keys:
+                try:
+                    self.app.handle_item_drop(k, panel.zone["id"])
+                except Exception:  # noqa: BLE001
+                    log.exception("internal drag drop to zone failed")
+            return
+        # 落在面板外的原生桌面上：把分区里的图标移出分组，系统列表坐标放到落点附近
+        if state.get("source") == "desktop":
+            # 原生桌面图标由 Explorer 自己拖，不经过这里
+            self.update()
+            return
+        for k in keys:
+            try:
+                self.app.send_item_to_desktop(
+                    k, native_screen=(global_pos.x(), global_pos.y()))
+            except Exception:  # noqa: BLE001
+                log.exception("internal drag drop to desktop failed")
+        self.update()
+
+    # ---- 桌面空白处接受拖放（分区图标拖回桌面）----
+    def panel_at_global(self, global_pos):
+        """返回屏幕坐标所在的可见分区面板，不在任何分区上返回 None。"""
+        for panel in self.panels.values():
+            try:
+                if not panel.isVisible():
+                    continue
+                local = panel.mapFromGlobal(global_pos)
+                if panel.rect().contains(local):
+                    return panel
+            except Exception:  # noqa: BLE001
+                continue
+        return None
+
+    def is_pointer_over_overlay(self, global_pos):
+        """真实屏幕坐标是否落在本程序的桌面层窗口上（上面没有压着别的程序窗口）。"""
+        try:
+            hwnd = int(self.winId())
+            pt = wt.POINT(int(global_pos.x()), int(global_pos.y()))
+            hit = win32desk.user32.WindowFromPoint(pt)
+            if not hit:
+                return False
+            root = win32desk.user32.GetAncestor(ctypes.c_void_p(hit), 2)  # GA_ROOT
+            return int(root or hit) == hwnd or int(hit) == hwnd
+        except Exception:  # noqa: BLE001
+            return self.frameGeometry().contains(global_pos)
+
+    def drop_key_to_desktop_at(self, key, global_pos):
+        """把指定桌面项放回屏幕坐标 global_pos 对应的原生桌面位置。"""
+        self.app.send_item_to_desktop(key, native_screen=(global_pos.x(), global_pos.y()))
+
+    @staticmethod
+    def _mime_local_urls(mime):
+        if mime is None or not mime.hasUrls():
+            return []
+        return [u.toLocalFile() for u in mime.urls() if u.isLocalFile()]
+
+    def dragEnterEvent(self, event):
+        if event.mimeData().hasFormat(MIME_ITEM):
+            self._desk_drop_hover = True
+            self.update()
+            event.acceptProposedAction()
+        elif self._mime_local_urls(event.mimeData()):
+            # 从资源管理器拖桌面图标到分区标题 / 面板空白处（图标区由 IconView 自己接）
+            log.debug("Overlay dragEnter urls=%s", self._mime_local_urls(event.mimeData())[:3])
+            event.setDropAction(Qt.DropAction.CopyAction)
+            event.accept()
+        else:
+            event.ignore()
+
+    def dragMoveEvent(self, event):
+        if event.mimeData().hasFormat(MIME_ITEM):
+            event.acceptProposedAction()
+        elif self._mime_local_urls(event.mimeData()):
+            event.setDropAction(Qt.DropAction.CopyAction)
+            event.accept()
+
+    def dragLeaveEvent(self, event):
+        self._desk_drop_hover = False
+        self.update()
+        super().dragLeaveEvent(event)
+
+    def dropEvent(self, event):
+        self._desk_drop_hover = False
+        mime = event.mimeData()
+        if mime.hasFormat(MIME_ITEM):
+            key = bytes(mime.data(MIME_ITEM)).decode("utf-8", "ignore")
+            if self.panel_at_global(self.mapToGlobal(event.position().toPoint())) is not None:
+                self.app.handle_item_drop(key, store_mod.DESKTOP_ZONE)
+            else:
+                self.app.send_item_to_desktop(key)
+            event.acceptProposedAction()
+            return
+        paths = self._mime_local_urls(mime)
+        if paths:
+            gp = event.globalPosition().toPoint() if hasattr(event, "globalPosition") else self.mapToGlobal(event.position().toPoint())
+            panel = self.panel_at_global(gp)
+            log.debug("Overlay drop paths=%s panel=%s", paths[:3], panel.zone.get("id") if panel else None)
+            if panel is not None:
+                self.app.handle_paths_drop(paths, panel.zone["id"])
+            event.setDropAction(Qt.DropAction.CopyAction)
+            event.accept()
+            return
+        event.ignore()
 
     # ---- 给面板用的入口 ----
     def open_item(self, item):
@@ -1624,15 +2327,6 @@ class OverlayWindow(QWidget):
         for panel in self.panels.values():
             panel.icon_view.update()
 
-    # ---- 空白处菜单 ----
-    def contextMenuEvent(self, event):
-        self.app.show_desktop_menu(event.globalPos())
-
-    def mousePressEvent(self, event):
-        # 点空白处：取消各分区的选中
-        for panel in self.panels.values():
-            panel.icon_view._selected = None
-            panel.icon_view.update()
 
 
 def sort_items(items, zone):

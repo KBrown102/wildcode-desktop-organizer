@@ -81,33 +81,26 @@ def find_desktop_listview():
 
 
 class DesktopIconGate:
-    """系统桌面图标列表的显示 / 隐藏开关。"""
+    """保证系统桌面图标列表处于显示状态（原生桌面模式不再整体隐藏图标列表）。"""
 
     def __init__(self):
         self.hidden_hwnd = 0
 
     def hide(self):
+        return self.restore()
+
+    def restore(self):
         lv = find_desktop_listview()
         if not lv:
             return False
-        if user32.IsWindowVisible(lv):
-            user32.ShowWindow(lv, SW_HIDE)
+        if not user32.IsWindowVisible(lv):
+            user32.ShowWindow(lv, SW_SHOW)
         self.hidden_hwnd = lv
         return True
 
-    def restore(self):
-        lv = self.hidden_hwnd or find_desktop_listview()
-        if lv and user32.IsWindow(lv):
-            user32.ShowWindow(lv, SW_SHOW)
-        self.hidden_hwnd = 0
-
     def keep_hidden(self):
-        """定时巡检：Explorer 重启会换新句柄；用户手动显示桌面图标时也重新藏回去。"""
-        if not self.hidden_hwnd or not user32.IsWindow(self.hidden_hwnd):
-            return self.hide()
-        if user32.IsWindowVisible(self.hidden_hwnd):
-            user32.ShowWindow(self.hidden_hwnd, SW_HIDE)
-        return True
+        """定时巡检：Explorer 重启后把新图标列表重新显示出来。"""
+        return self.restore()
 
 
 def find_desktop_host():
@@ -196,6 +189,209 @@ def pin_desktop_window(hwnd):
     except OSError:
         pass
     ensure_above_desktop(hwnd)
+
+
+# ---------------------------------------------------------------------------
+# 桌面层 Ctrl+V 全局粘贴：桌面图标列表被隐藏后，键盘事件不会落到本程序，
+# 用低级键盘钩子只拦截「前台是桌面或本程序桌面层」时的 Ctrl+V，其他程序照常粘贴
+# ---------------------------------------------------------------------------
+WH_KEYBOARD_LL = 13
+WM_KEYDOWN = 0x0100
+WM_SYSKEYDOWN = 0x0104
+VK_CONTROL = 0x11
+VK_MENU = 0x12
+VK_V = 0x56
+LRESULT = ctypes.c_ssize_t
+
+
+class _KBDLLHOOKSTRUCT(ctypes.Structure):
+    _fields_ = [
+        ("vkCode", wt.DWORD),
+        ("scanCode", wt.DWORD),
+        ("flags", wt.DWORD),
+        ("time", wt.DWORD),
+        ("dwExtraInfo", ctypes.c_size_t),
+    ]
+
+
+_HOOKPROC = ctypes.WINFUNCTYPE(LRESULT, ctypes.c_int, wt.WPARAM, wt.LPARAM)
+user32.SetWindowsHookExW.argtypes = [ctypes.c_int, _HOOKPROC, wt.HINSTANCE, wt.DWORD]
+user32.SetWindowsHookExW.restype = wt.HHOOK
+user32.UnhookWindowsHookEx.argtypes = [wt.HHOOK]
+user32.UnhookWindowsHookEx.restype = wt.BOOL
+user32.CallNextHookEx.argtypes = [wt.HHOOK, ctypes.c_int, wt.WPARAM, wt.LPARAM]
+user32.CallNextHookEx.restype = LRESULT
+user32.GetForegroundWindow.argtypes = []
+user32.GetForegroundWindow.restype = wt.HWND
+user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
+user32.GetAsyncKeyState.restype = ctypes.c_short
+
+
+def is_desktop_layer_window(hwnd):
+    """是否系统桌面窗口（WorkerW / Progman 或其子窗口）。"""
+    if not hwnd:
+        return False
+    try:
+        hwnd = int(hwnd)
+        host = find_desktop_host()
+        if host and hwnd == int(host):
+            return True
+        root = user32.GetAncestor(ctypes.c_void_p(hwnd), 2)  # GA_ROOT
+        root = int(root or hwnd)
+        if host and root == int(host):
+            return True
+        buf = ctypes.create_unicode_buffer(32)
+        user32.GetClassNameW(root, buf, 32)
+        return buf.value in ("WorkerW", "Progman")
+    except Exception:  # noqa: BLE001
+        return False
+
+
+class DesktopPasteHook:
+    """全局监听 Ctrl+V；只有 is_target(前台窗口) 为真时才触发回调并吞掉按键。"""
+
+    def __init__(self, is_target, on_paste):
+        self._is_target = is_target
+        self._on_paste = on_paste
+        self._hook = None
+        self._proc = _HOOKPROC(self._callback)
+
+    def install(self):
+        if self._hook:
+            return True
+        try:
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            kernel32.GetModuleHandleW.argtypes = [wt.LPCWSTR]
+            kernel32.GetModuleHandleW.restype = wt.HMODULE
+            hmod = kernel32.GetModuleHandleW(None)
+            hook = user32.SetWindowsHookExW(WH_KEYBOARD_LL, self._proc, hmod, 0)
+        except Exception:  # noqa: BLE001
+            hook = None
+        if not hook:
+            raise ctypes.WinError(ctypes.get_last_error())
+        self._hook = hook
+        return True
+
+    def uninstall(self):
+        if self._hook:
+            try:
+                user32.UnhookWindowsHookEx(self._hook)
+            except Exception:  # noqa: BLE001
+                pass
+            self._hook = None
+
+    def _callback(self, n_code, w_param, l_param):
+        try:
+            if n_code >= 0 and w_param in (WM_KEYDOWN, WM_SYSKEYDOWN):
+                kb = ctypes.cast(l_param, ctypes.POINTER(_KBDLLHOOKSTRUCT)).contents
+                if kb.vkCode == VK_V and (user32.GetAsyncKeyState(VK_CONTROL) & 0x8000):
+                    if not (user32.GetAsyncKeyState(VK_MENU) & 0x8000):
+                        fg = user32.GetForegroundWindow()
+                        if fg and self._is_target(int(fg)):
+                            self._on_paste()
+                            return 1
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            return user32.CallNextHookEx(None, n_code, w_param, l_param)
+        except Exception:  # noqa: BLE001
+            return 0
+
+
+# ---------------------------------------------------------------------------
+# 读取 Windows 剪贴板里的文件列表（CF_HDROP / Shell IDList Array）
+# Qt 的 QClipboard.mimeData().urls() 有时读不到资源管理器复制的文件，
+# 这里直接走系统剪贴板格式，保证复制的快捷方式 / 文件能粘贴到桌面
+# ---------------------------------------------------------------------------
+def _clipboard_formats_impl():
+    """在已经 OpenClipboard 的前提下读取文件路径；失败返回空列表。"""
+    paths = []
+    CF_HDROP = 15
+    try:
+        if user32.IsClipboardFormatAvailable(CF_HDROP):
+            handle = user32.GetClipboardData(CF_HDROP)
+            if handle:
+                shell32 = ctypes.WinDLL("shell32")
+                shell32.DragQueryFileW.argtypes = [wt.HANDLE, wt.UINT, wt.LPWSTR, wt.UINT]
+                shell32.DragQueryFileW.restype = wt.UINT
+                count = shell32.DragQueryFileW(handle, 0xFFFFFFFF, None, 0)
+                for i in range(int(count)):
+                    buf = ctypes.create_unicode_buffer(1024)
+                    shell32.DragQueryFileW(handle, i, buf, 1024)
+                    if buf.value:
+                        paths.append(buf.value)
+    except Exception:  # noqa: BLE001
+        paths = []
+    if paths:
+        return paths
+    # 有些外壳项只有 Shell IDList Array（CIDA），按 PIDL 取路径
+    try:
+        fmt = user32.RegisterClipboardFormatW("Shell IDList Array")
+        if fmt and user32.IsClipboardFormatAvailable(fmt):
+            handle = user32.GetClipboardData(fmt)
+            if handle:
+                kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+                kernel32.GlobalLock.argtypes = [wt.HGLOBAL]
+                kernel32.GlobalLock.restype = ctypes.c_void_p
+                kernel32.GlobalUnlock.argtypes = [wt.HGLOBAL]
+                kernel32.GlobalUnlock.restype = wt.BOOL
+                ptr = kernel32.GlobalLock(handle)
+                if ptr:
+                    try:
+                        cidl = ctypes.c_uint.from_address(ptr).value
+                        offsets = (ctypes.c_uint * cidl).from_address(ptr + 4)
+                        shell32 = ctypes.WinDLL("shell32")
+                        shell32.SHGetPathFromIDListW.argtypes = [ctypes.c_void_p, wt.LPWSTR]
+                        shell32.SHGetPathFromIDListW.restype = wt.BOOL
+                        for i in range(cidl):
+                            buf = ctypes.create_unicode_buffer(1024)
+                            pidl = ctypes.c_void_p(ptr + offsets[i])
+                            if shell32.SHGetPathFromIDListW(pidl, buf) and buf.value:
+                                paths.append(buf.value)
+                    finally:
+                        kernel32.GlobalUnlock(handle)
+    except Exception:  # noqa: BLE001
+        pass
+    return paths
+
+
+def read_clipboard_files():
+    """读取当前剪贴板里复制的本地文件 / 文件夹 / 快捷方式路径。"""
+    try:
+        user32.OpenClipboard.argtypes = [wt.HWND]
+        user32.OpenClipboard.restype = wt.BOOL
+        user32.CloseClipboard.argtypes = []
+        user32.CloseClipboard.restype = wt.BOOL
+        user32.IsClipboardFormatAvailable.argtypes = [wt.UINT]
+        user32.IsClipboardFormatAvailable.restype = wt.BOOL
+        user32.GetClipboardData.argtypes = [wt.UINT]
+        user32.GetClipboardData.restype = wt.HANDLE
+        user32.RegisterClipboardFormatW.argtypes = [wt.LPCWSTR]
+        user32.RegisterClipboardFormatW.restype = wt.UINT
+    except Exception:  # noqa: BLE001
+        pass
+    import time
+    last = []
+    for _ in range(5):
+        opened = False
+        try:
+            opened = bool(user32.OpenClipboard(None))
+        except Exception:  # noqa: BLE001
+            opened = False
+        if not opened:
+            time.sleep(0.03)
+            continue
+        try:
+            last = _clipboard_formats_impl()
+        finally:
+            try:
+                user32.CloseClipboard()
+            except Exception:  # noqa: BLE001
+                pass
+        if last:
+            return last
+        time.sleep(0.03)
+    return last
 
 
 # ---------------------------------------------------------------------------
