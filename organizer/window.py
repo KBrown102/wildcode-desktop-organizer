@@ -622,7 +622,7 @@ class MainWindow(QWidget):
                     meta += " · " + path
             else:
                 count = sum(1 for it in self.controller.items
-                            if self.store.zone_for(it.key, it.kind) == zid)
+                            if self.store.zone_for(it.key, it.kind, it.name) == zid)
                 meta = "桌面分区 · %d 项" % count
             card = QFrame()
             card.setObjectName("rowCard")

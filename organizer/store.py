@@ -30,6 +30,17 @@ CATEGORY_ZONES = [
 ]
 CATEGORY_TO_ZONE = {kind: zid for zid, _name, kind in CATEGORY_ZONES}
 
+# 按应用语义识别出来的分区：默认布局不强行摆出来，一键整理遇到对应快捷方式时再自动补建
+SMART_ZONE_SPECS = {
+    "media": ("sys:media", "影音"),
+    "social": ("sys:social", "社交"),
+    "download": ("sys:download", "下载"),
+    "game": ("sys:game", "游戏"),
+}
+for _kind, (_zid, _name) in SMART_ZONE_SPECS.items():
+    CATEGORY_TO_ZONE[_kind] = _zid
+SMART_ZONE_LABELS = {kind: name for kind, (_zid, name) in SMART_ZONE_SPECS.items()}
+
 ZONE_W = 372
 HEADER_H = 44
 CELL_W = 88
@@ -202,11 +213,43 @@ class Store:
                 return zone
         return None
 
-    def zone_for(self, key, category):
-        """某个桌面项现在归哪个分区：显式指派优先，其次按类型，最后其他分区。"""
+    def category_zone_id(self, category):
+        """找到某分类应落入的分区：内置分区优先，其次用户自建的同名分区。"""
+        builtin = CATEGORY_TO_ZONE.get(category)
+        if builtin and self.zone(builtin) is not None:
+            return builtin
+        label = SMART_ZONE_LABELS.get(category)
+        if label:
+            target = label.strip().casefold()
+            for zone in self.zones:
+                if zone.get("kind", "desktop") != "desktop":
+                    continue
+                if zone.get("name", "").strip().casefold() == target:
+                    return zone["id"]
+        return None
+
+    def ensure_smart_zone(self, category):
+        """一键整理时按需补建 社交 / 下载 / 游戏 / 影音 分区，已有同名自建分区就直接用。"""
+        zid = self.category_zone_id(category)
+        if zid:
+            return self.zone(zid)
+        spec = SMART_ZONE_SPECS.get(category)
+        if spec is None:
+            return None
+        builtin_id, name = spec
+        zone = make_zone(builtin_id, name, 24, 24, ZONE_W, 200)
+        self.zones.append(zone)
+        return zone
+
+    def zone_for(self, key, category, name=""):
+        """某个桌面项现在归哪个分区：显式指派 > 语义分区 > 按类型 > 其他。"""
         zid = self.assignments.get(key)
         if zid and self.zone(zid) is not None:
             return zid
+        if category in SMART_ZONE_SPECS:
+            smart = self.category_zone_id(category)
+            if smart:
+                return smart
         auto = CATEGORY_TO_ZONE.get(category)
         if auto and self.zone(auto) is not None:
             return auto
@@ -219,7 +262,7 @@ class Store:
         """把桌面项放进指定分区；放回它本来按类型归类的分区时不记显式指派。"""
         if not key or self.zone(zid) is None:
             return False
-        auto = CATEGORY_TO_ZONE.get(category) if category else None
+        auto = self.category_zone_id(category) if category else None
         if auto == zid:
             self.assignments.pop(key, None)
         else:

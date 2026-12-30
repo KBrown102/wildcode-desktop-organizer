@@ -1055,7 +1055,7 @@ class ZonePanel(QWidget):
             zones = [{"id": z["id"], "name": z["name"]} for z in store.zones if not storage.is_folder_zone(z)]
         else:
             zones = [{"id": z["id"], "name": z["name"]} for z in store.zones]
-        current = self.zone["id"] if folder_item else store.zone_for(item.key, item.kind)
+        current = self.zone["id"] if folder_item else store.zone_for(item.key, item.kind, item.name)
         try:
             result = shellmenu.show_menu(
                 int(overlay.winId()), item, global_pos.x(), global_pos.y(),
@@ -1098,7 +1098,7 @@ class ZonePanel(QWidget):
         move_menu = menu.addMenu("移到分区")
         move_menu.setStyleSheet(MENU_QSS)
         folder_item = getattr(item, "source", "desktop") == "folder"
-        current = self.zone["id"] if folder_item else overlay.store.zone_for(item.key, item.kind)
+        current = self.zone["id"] if folder_item else overlay.store.zone_for(item.key, item.kind, item.name)
         for z in overlay.store.zones:
             if item.virtual and storage.is_folder_zone(z):
                 continue
@@ -1552,7 +1552,7 @@ class OverlayWindow(QWidget):
         store = self.app.store
         grouped = {zid: [] for zid in self.panels}
         for item in self.items:
-            zid = store.zone_for(item.key, item.kind)
+            zid = store.zone_for(item.key, item.kind, item.name)
             if zid in grouped:
                 grouped[zid].append(item)
         for zid, panel in self.panels.items():

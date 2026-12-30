@@ -1117,13 +1117,19 @@ class OrganizerApp(QObject):
         self._refresh_window()
 
     def organize_all(self):
-        """一键整理：清掉手动指派，全部按类型归类，并把分区重新平铺。"""
-        self.store.assignments.clear()
+        """一键整理：保留手动指派，其余按类型和语义归类，按需补建智能分区，再重新平铺。"""
         self.rescan(force=True)
+        valid = {it.key for it in self.items}
+        self.store.prune_assignments(valid)
+        for item in self.items:
+            if item.key in self.store.assignments and self.store.zone(self.store.assignments[item.key]) is not None:
+                continue
+            if item.kind in store_mod.SMART_ZONE_SPECS:
+                self.store.ensure_smart_zone(item.kind)
         work = self.work_rect()
         grouped = {}
         for item in self.items:
-            zid = self.store.zone_for(item.key, item.kind)
+            zid = self.store.zone_for(item.key, item.kind, item.name)
             grouped[zid] = grouped.get(zid, 0) + 1
         heights = {}
         max_h = max(220, work.height() - 32)

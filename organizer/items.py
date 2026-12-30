@@ -152,7 +152,8 @@ ole32.CoTaskMemFree.argtypes = [ctypes.c_void_p]
 
 KIND_LABELS = {
     "program": "程序", "folder": "文件夹", "doc": "文档", "image": "图片",
-    "media": "影音", "archive": "压缩包", "system": "系统", "other": "其他",
+    "media": "影音", "social": "社交", "download": "下载", "game": "游戏",
+    "archive": "压缩包", "system": "系统", "other": "其他",
 }
 
 _EXT_KIND = {}
@@ -170,11 +171,121 @@ for _ext in (".mp3", ".wav", ".flac", ".aac", ".m4a", ".ogg", ".wma", ".mp4", ".
 for _ext in (".zip", ".rar", ".7z", ".tar", ".gz", ".bz2", ".xz", ".iso", ".tgz"):
     _EXT_KIND[_ext] = "archive"
 
+# 快捷方式不再一律塞进「程序」：按名字和用户桌面上已有的分类文件夹识别语义
+_SHORTCUT_EXTS = {".lnk", ".url", ".appref-ms"}
+_CATEGORY_FOLDER_ALIASES = {
+    "影音": "media", "视频": "media", "音乐": "media", "影视": "media",
+    "社交": "social", "聊天": "social", "通讯": "social",
+    "下载": "download", "网盘": "download",
+    "游戏": "game",
+}
 
-def classify_path(path, is_dir):
+_SOCIAL_WORDS = (
+    "微信", "wechat", "weixin", "企业微信", "钉钉", "dingtalk", "飞书", "lark",
+    "抖音聊天", "telegram", "discord", "kook", "whatsapp", "微博", "陌陌", "探探",
+    "yy语音", "腾讯会议", "zoom", "teams", "slack",
+)
+_DOWNLOAD_WORDS = (
+    "百度网盘", "baidunetdisk", "迅雷", "thunder", "motrix", "qbittorrent", "utorrent",
+    "bittorrent", "internet download manager", "idman", "free download manager", "fdm",
+    "gopeed", "aria2", "neat download", "阿里云盘", "aliyundrive", "天翼云盘", "微云",
+    "115网盘", "115", "下载", "网盘",
+)
+_GAME_WORDS = (
+    "steam", "wegame", "epic games", "英雄联盟", "league of legends", "qq炫舞", "炫舞",
+    "mumu", "模拟器", "emulator", "fc模拟器", "红白机", "小霸王", "街机", "crazygames",
+    "yorg", "galgame", "fitgirl", "repack", "雷神加速器", "uu加速器", "游戏",
+)
+_MEDIA_WORDS = (
+    "爱奇艺", "iqiyi", "哔哩哔哩", "bilibili", "优酷", "youku", "腾讯视频", "芒果tv",
+    "央视影音", "potplayer", "vlc", "网易云音乐", "qq音乐", "酷狗音乐", "酷我音乐",
+    "汽水音乐", "咪咕音乐", "spotify", "foobar2000", "剪映", "capcut", "obs", "直播伴侣",
+    "迷电音", "迷音", "干声", "抖音", "快手", "影视", "影院", "音乐",
+)
+
+
+def _name_key(name):
+    text = os.path.basename((name or "").strip())
+    low = text.casefold()
+    for ext in _SHORTCUT_EXTS:
+        if low.endswith(ext):
+            text = text[:-len(ext)]
+            break
+    return " ".join(text.casefold().split())
+
+
+def build_category_hints(desktop_dirs_list):
+    """学习用户桌面上已有的「影音 / 社交 / 下载 / 游戏」文件夹，记住里面快捷方式的归属。"""
+    hints = {}
+    for desktop in desktop_dirs_list:
+        try:
+            entries = list(os.scandir(desktop))
+        except OSError:
+            continue
+        for entry in entries:
+            try:
+                if not entry.is_dir():
+                    continue
+            except OSError:
+                continue
+            category = _CATEGORY_FOLDER_ALIASES.get(entry.name.strip())
+            if not category:
+                continue
+            try:
+                children = list(os.scandir(entry.path))
+            except OSError:
+                continue
+            for child in children:
+                try:
+                    if not child.is_file():
+                        continue
+                except OSError:
+                    continue
+                if os.path.splitext(child.name)[1].lower() not in _SHORTCUT_EXTS:
+                    continue
+                key = _name_key(child.name)
+                if key:
+                    hints.setdefault(key, category)
+    return hints
+
+
+def classify_shortcut_name(name):
+    """按应用名判断桌面快捷方式属于 影音 / 社交 / 下载 / 游戏，认不出返回 None。"""
+    low = _name_key(name)
+    if not low:
+        return None
+    # QQ 音乐、QQ 炫舞等含 QQ 但不是聊天软件，先排除
+    if "qq" in low and not any(word in low for word in ("音乐", "炫舞", "浏览器", "影音", "视频", "游戏", "阅读")):
+        return "social"
+    if low == "yy" or low.startswith("yy "):
+        return "social"
+    if any(word in low for word in _SOCIAL_WORDS):
+        return "social"
+    if "夸克" in low:
+        return "download"
+    if any(word in low for word in _DOWNLOAD_WORDS):
+        return "download"
+    if any(word in low for word in _GAME_WORDS):
+        return "game"
+    if any(word in low for word in _MEDIA_WORDS):
+        return "media"
+    return None
+
+
+def classify_path(path, is_dir, hints=None):
     if is_dir:
         return "folder"
-    return _EXT_KIND.get(os.path.splitext(path)[1].lower(), "other")
+    ext = os.path.splitext(path)[1].lower()
+    kind = _EXT_KIND.get(ext, "other")
+    if kind == "program" and ext in _SHORTCUT_EXTS:
+        base = os.path.basename(path)
+        key = _name_key(base)
+        if hints and key in hints:
+            return hints[key]
+        semantic = classify_shortcut_name(base)
+        if semantic:
+            return semantic
+    return kind
 
 
 # ---------------------------------------------------------------------------
@@ -242,7 +353,7 @@ def user_desktop_dir():
     return _shell_folder(CSIDL_DESKTOPDIRECTORY, os.path.join(os.path.expanduser("~"), "Desktop"))
 
 
-def _scan_dir(folder, prefix="", source="desktop", show_system=False):
+def _scan_dir(folder, prefix="", source="desktop", show_system=False, category_hints=None):
     items = []
     snap = []
     try:
@@ -269,7 +380,7 @@ def _scan_dir(folder, prefix="", source="desktop", show_system=False):
         display = name
         if not is_dir and low.endswith((".lnk", ".url")):
             display = name[:-4]
-        kind = classify_path(path, is_dir)
+        kind = classify_path(path, is_dir, hints=category_hints)
         ext = "" if is_dir else os.path.splitext(name)[1].lower().lstrip(".")
         items.append(DesktopItem(
             key=key, path=path, name=display, kind=kind, is_dir=is_dir,
@@ -286,8 +397,11 @@ def scan_desktop(show_system=True):
     """扫描桌面，返回 (items, snapshot)。snapshot 用来判断桌面有没有变化。"""
     items = []
     snap = []
-    for folder in desktop_dirs():
-        part, part_snap = _scan_dir(folder, prefix="", source="desktop", show_system=True)
+    dirs = desktop_dirs()
+    hints = build_category_hints(dirs)
+    for folder in dirs:
+        part, part_snap = _scan_dir(folder, prefix="", source="desktop", show_system=True,
+                                    category_hints=hints)
         items.extend(part)
         snap.extend(part_snap)
 

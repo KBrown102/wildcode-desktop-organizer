@@ -22,8 +22,9 @@ BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if BASE not in sys.path:
     sys.path.insert(0, BASE)
 
-# 自检不起自动更新检查（不联网、不弹更新对话框）
+# 自检不起自动更新检查（不联网、不弹更新对话框），也不自动弹出首次运行主窗口
 os.environ["WC_ORGANIZER_NO_UPDATE"] = "1"
+os.environ.setdefault("WC_ORGANIZER_DIAG", "1")
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, Qt, QTimer
 from PySide6.QtGui import QMouseEvent
@@ -753,15 +754,62 @@ def _tests():
     check("删除分区后图标回到自动分类",
           store.zone(new_zone["id"]) is None and len(store.zones) == count_before and item2.key not in store.assignments)
 
-    # ---------- 一键整理 ----------
-    overlay.assign_item_to_zone(p_prog.shown[0].key, "sys:other")
-    overlay.organize_all()
-    check("一键整理清空手动指派", len(store.assignments) == 0)
-    check("一键整理后程序分区内容完整",
-          len(overlay.panels["sys:program"].shown) == prog_total, len(overlay.panels["sys:program"].shown))
-    fits = all(z["x"] >= 0 and z["y"] >= 0 and z["y"] + z["h"] <= overlay.height() - 8 for z in store.zones)
-    check("一键整理后分区都在屏幕内", fits, [(z["name"], z["x"], z["y"], z["h"]) for z in store.zones])
-    _save_shot("05_organized")
+    # ---------- 一键整理（保留手动指派 + 智能语义分类） ----------
+    check("快捷方式语义分类：微信/QQ 归社交，QQ音乐归影音，QQ炫舞归游戏",
+          items_mod.classify_shortcut_name("微信.lnk") == "social"
+          and items_mod.classify_shortcut_name("QQ.lnk") == "social"
+          and items_mod.classify_shortcut_name("QQ音乐.lnk") == "media"
+          and items_mod.classify_shortcut_name("QQ炫舞.lnk") == "game")
+    check("快捷方式语义分类：网盘/迅雷/夸克归下载，播放器/剪映归影音",
+          items_mod.classify_shortcut_name("百度网盘.lnk") == "download"
+          and items_mod.classify_shortcut_name("迅雷.lnk") == "download"
+          and items_mod.classify_shortcut_name("夸克.lnk") == "download"
+          and items_mod.classify_shortcut_name("PotPlayer.lnk") == "media"
+          and items_mod.classify_shortcut_name("剪映专业版.lnk") == "media")
+
+    keep_other = overlay.panels["sys:program"].shown[0]
+    overlay.assign_item_to_zone(keep_other.key, "sys:other")
+    custom_new = store.new_zone("WildCode")
+    keep_custom = overlay.panels["sys:program"].shown[0]
+    overlay.assign_item_to_zone(keep_custom.key, custom_new["id"])
+
+    desktop_dir = items_mod.desktop_dirs()[0]
+    probes = ("wc_自检微信.lnk", "wc_自检百度网盘.lnk", "wc_自检爱奇艺.lnk", "wc_自检英雄联盟.lnk")
+    created_probes = []
+    try:
+        for fname in probes:
+            path = os.path.join(desktop_dir, fname)
+            with open(path, "wb") as handle:
+                handle.write(b"")
+            created_probes.append(path)
+        overlay.organize_all()
+        check("一键整理保留手动指派（含自建 WildCode 分组）",
+              store.assignments.get(keep_other.key) == "sys:other"
+              and store.assignments.get(keep_custom.key) == custom_new["id"]
+              and any(it.key == keep_custom.key for it in overlay.panels[custom_new["id"]].shown))
+        check("一键整理后程序分区内容完整（手动指派出去的不被抢回）",
+              len(overlay.panels["sys:program"].shown) == prog_total - 2,
+              len(overlay.panels["sys:program"].shown))
+        smart_ok = all(store.zone(zid) is not None for zid in ("sys:social", "sys:download", "sys:media", "sys:game"))
+        check("一键整理按需补建社交/下载/游戏分区", smart_ok, [z["name"] for z in store.zones])
+        probe_results = {}
+        for fname, kind in (("wc_自检微信", "social"), ("wc_自检百度网盘", "download"),
+                            ("wc_自检爱奇艺", "media"), ("wc_自检英雄联盟", "game")):
+            it = next((x for x in ctrl.items if x.name == fname), None)
+            probe_results[kind] = (it.kind, store.zone_for(it.key, it.kind, it.name)) if it else None
+        expected = {k: (k, store_mod.CATEGORY_TO_ZONE[k]) for k in ("social", "download", "media", "game")}
+        check("一键整理把社交/下载/影音/游戏快捷方式分别放进对应分区",
+              probe_results == expected, probe_results)
+        fits = all(z["x"] >= 0 and z["y"] >= 0 and z["y"] + z["h"] <= overlay.height() - 8 for z in store.zones)
+        check("一键整理后分区都在屏幕内", fits, [(z["name"], z["x"], z["y"], z["h"]) for z in store.zones])
+        _save_shot("05_organized")
+    finally:
+        for path in created_probes:
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+        ctrl.rescan(force=True)
 
     # ---------- 桌面项变化监听 ----------
     desktop = items_mod_desktop_dir()
