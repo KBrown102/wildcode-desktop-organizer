@@ -280,24 +280,14 @@ def main():
     ok, path5, err5 = updater.download(setup_asset, dest_dir=os.path.join(ISOLATED, "dl5"), cancel=lambda: True, timeout=5)
     check("取消下载 -> 已取消下载", (not ok) and err5 == "已取消下载", err5)
 
-    # 国内 OSS 镜像优先；非 GitHub 地址不套镜像；镜像能下时直接从镜像完成
+    # 下载候选只有 GitHub Release 原地址，不再套 OSS 镜像
     gh_asset = dict(
         setup_asset,
         url="https://github.com/KBrown102/wildcode-desktop-organizer/releases/download/v%s/%s"
             % (VERSION, setup_asset["name"]))
     urls = updater.download_urls(gh_asset)
-    check("GitHub 资产先走 OSS 镜像",
-          len(urls) == 2 and "aliyuncs.com" in urls[0] and urls[1] == gh_asset["url"], urls)
-    check("非 GitHub 地址不套镜像", updater.download_urls(setup_asset) == [setup_asset["url"]])
-    old_mirror = updater.DOWNLOAD_MIRROR
-    updater.DOWNLOAD_MIRROR = base + "/dl/setup?name=%s"
-    try:
-        ok_mirror, path_mirror, err_mirror = updater.download(
-            gh_asset, dest_dir=os.path.join(ISOLATED, "dl_mirror"), timeout=5)
-        check("镜像可用时直接走镜像下载",
-              ok_mirror and open(path_mirror, "rb").read() == INSTALLER, err_mirror)
-    finally:
-        updater.DOWNLOAD_MIRROR = old_mirror
+    check("GitHub 资产直接使用 Release 原地址", urls == [gh_asset["url"]], urls)
+    check("非 GitHub 地址同样只保留原地址", updater.download_urls(setup_asset) == [setup_asset["url"]])
 
     # ---------------- 配置 / 自动检查策略 ----------------
     store = store_mod.Store(os.path.join(ISOLATED, "cfg", "config.json"))

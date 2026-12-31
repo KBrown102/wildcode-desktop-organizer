@@ -45,9 +45,6 @@ CHECK_RETRIES = 2
 DOWNLOAD_TIMEOUT = 60
 DOWNLOAD_RETRIES = 4
 RETRY_BACKOFF = 0.8
-# 国内下载镜像：安装包与便携版按同名文件放 OSS downloads/organizer/；镜像 404 或连不上时自动回退 GitHub
-DOWNLOAD_MIRROR = "https://wildcode-downloads.oss-cn-chengdu.aliyuncs.com/organizer/%s"
-
 # 内置源；测试或不带内置源的环境可以置空
 DEFAULT_REPO = appinfo.DEFAULT_UPDATE_REPO
 
@@ -349,25 +346,17 @@ def sha256_file(path):
 
 
 def download_urls(asset):
-    """下载候选地址：GitHub 资产先走国内 OSS 镜像，镜像没有或挂了再回退 GitHub。"""
+    """下载候选地址：直接使用 GitHub Release 资产地址。"""
     primary = str((asset or {}).get("url") or "").strip()
-    name = os.path.basename(str((asset or {}).get("name") or ""))
-    urls = []
-    host = (urllib.parse.urlparse(primary).hostname or "").lower()
-    is_github = host == "github.com" or host.endswith(".github.com") or host.endswith(".githubusercontent.com")
-    if DOWNLOAD_MIRROR and name and is_github:
-        urls.append(DOWNLOAD_MIRROR % urllib.parse.quote(name))
-    if primary and primary not in urls:
-        urls.append(primary)
-    return urls
+    return [primary] if primary else []
 
 
 def download(asset, dest_dir=None, progress=None, cancel=None,
              timeout=DOWNLOAD_TIMEOUT, retries=DOWNLOAD_RETRIES):
     """下载升级包；progress(已下载, 总大小)，cancel() 返回 True 就中断。
 
-    先尝试国内 OSS 镜像，镜像没传或连不上再回退 GitHub 原地址；单次中断会保留
-    .part 并从断点带 Range 自动续传，每个地址最多重试到总次数；取消才删半截文件。
+    单次中断会保留 .part 并从断点带 Range 自动续传，最多重试到总次数；
+    取消才删半截文件。
     下完核对体积与 release 里的 sha256 摘要，两项都对才改名。
     返回 (ok, path_or_empty, error_text)。
     """
@@ -389,9 +378,8 @@ def download(asset, dest_dir=None, progress=None, cancel=None,
     total_attempts = 0
 
     for index, url in enumerate(urls):
-        is_primary = index == len(urls) - 1
-        # 镜像最多试 2 次，别在镜像上耗太久；GitHub 原地址允许试满
-        url_attempts = attempts if is_primary else min(2, attempts)
+        is_primary = True
+        url_attempts = attempts
         for attempt in range(url_attempts):
             total_attempts += 1
             if cancel is not None and cancel():

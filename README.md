@@ -2,7 +2,7 @@
 
 Windows 桌面图标分区整理工具：把系统桌面图标藏起来，改在桌面层用半透明分区面板显示，按类型自动归类，可拖动、可搜索、可折叠。默认不碰桌面文件；需要时也可以建「映射分区」把某个文件夹当分区显示，或开「收纳分区」把桌面大文件真搬到其他盘，卸载前自动处理还原。
 
-纯本地 Python（PySide6）+ Win32 原生调用，不登录、无广告、没有会员、不收费；除了检查更新和下载升级包会访问 GitHub / 阿里云 OSS 镜像，不主动联网。界面和交互按自己想要的用法设计，代码自己写，没有照搬其他桌面整理软件。当前版本 **v1.2.4.2**。开源协议 **PolyForm Noncommercial 1.0.0**：可以自由使用和修改，不可商用，详见下方[开源协议](#开源协议)。
+纯本地 Python（PySide6）+ Win32 原生调用，不登录、无广告、没有会员、不收费；除了检查更新和下载升级包会访问 GitHub，不主动联网。界面和交互按自己想要的用法设计，代码自己写，没有照搬其他桌面整理软件。当前版本 **v1.2.4.2**。开源协议 **PolyForm Noncommercial 1.0.0**：可以自由使用和修改，不可商用，详见下方[开源协议](#开源协议)。
 
 ## 官网
 
@@ -39,7 +39,7 @@ Windows 桌面图标分区整理工具：把系统桌面图标藏起来，改在
 - **指针**：分区内鼠标指针始终是系统默认箭头，在标题栏、缩放角、图标上都不改形状（拖动和改大小照常）。
 - **主窗口**：深色无边框品牌窗口（左侧导航），分「概览 / 分区 / 皮肤 / 设置 / 关于」五页：概览看当前状态、桌面项与分区数量、皮肤、收纳开关，并可直接一键整理、新建分区、映射文件夹、打开收纳向导；分区页列出全部分区并可打开文件夹或删除；皮肤页用 9 张预览卡片点击切换；设置页开关整理、吸附、显示系统项、自动更新、开机自启、关闭窗口时收进托盘；关于页展示版本、官网、WildCode 主页、GitHub、邮箱和四款桌面工具系列入口。关窗口默认藏到托盘并首次气泡提示，可在设置或托盘菜单改成直接退出。托盘双击或右键「打开主窗口」打开；首次运行会自动弹出一次。
 - **托盘**（运行时读取 `assets/app.ico` 的黑金代码框四格图标）：单击开关整理，双击打开主窗口；右键菜单含 打开主窗口、开启桌面整理、新建分区、一键整理桌面、皮肤（全部免费）、开机自动启动、关闭窗口时收进托盘、检查更新、自动检查更新、退出。窗口按钮 26×24、间距 2px、圆角 7px，关闭 hover `#c42b1c`，与壁纸 / 获客雷达悬浮按钮一致（下一版发版带入）。
-- **自动更新**：启动后自动查 GitHub Release（默认开了自动检查，每天最多一次），发现新版本弹窗看更新说明，点「立即更新」下载并校验 sha256，装完自动重启；也可以「跳过此版本」。下载安装包优先走阿里云 OSS 国内镜像（`downloads/organizer/`），镜像没有或连不上再回退 GitHub；单次读超时 60 秒，断流保留 `.part` 并带 Range 自动续传重试。托盘「检查更新」随时手动查。
+- **自动更新**：启动后自动查 GitHub Release（默认开了自动检查，每天最多一次），发现新版本弹窗看更新说明，点「立即更新」下载并校验 sha256，装完自动重启；也可以「跳过此版本」。下载安装包直接从 GitHub Releases 下载；单次读超时 60 秒，断流保留 `.part` 并带 Range 自动续传重试。托盘「检查更新」随时手动查。
 - **多显示器**：目前只铺主屏。**开机自启**：托盘菜单里可开关，默认关。
 
 ## 工作原理（分区是怎么来的）
@@ -90,12 +90,12 @@ UPDATE_URL = "https://github.com/%s/releases"
 
 便携版自替换时，拉起 bat 的环境和 bat 自己都会先清掉 PyInstaller 注入的 `_PYI_*` / `_MEIPASS*` 变量，并带上 `PYINSTALLER_RESET_ENVIRONMENT=1`。不清的话，新 exe 的引导器会以为自己是旧进程解包出来的子进程，去复用旧进程的 `%TEMP%\_MEIxxxx` 解包目录；旧进程一退出那个目录就被删掉，新 exe 启动就弹 `Failed to load Python DLL ... python312.dll`（v1.0.1.0 及更早的便携版踩过这个坑，已在 v1.0.1.1 修复）。
 
-下载：`urllib` 流式写 `.part` 到 `%APPDATA%\WildCodeDesktopOrganizer\cache\updates\`。安装包原始地址在 GitHub 域名下时，优先改从阿里云 OSS 镜像 `https://wildcode-downloads.oss-cn-chengdu.aliyuncs.com/organizer/<文件名>` 下载，镜像不可用再回退 GitHub Release 原地址；单次读超时 60 秒，断流保留 `.part` 并带 `Range` 自动续传重试（镜像最多 2 次、GitHub 最多 5 次）。下完核对文件大小与 release 资产里的 sha256 摘要，两项都对才改成正式文件名；最终失败保留 `.part` 供下次续传。下载过程有进度对话框，可取消。
+下载：`urllib` 流式写 `.part` 到 `%APPDATA%\WildCodeDesktopOrganizer\cache\updates\`。安装包地址来自 GitHub Release 资产，直接下载；单次读超时 60 秒，断流保留 `.part` 并带 `Range` 自动续传重试（最多 5 次）。下完核对文件大小与 release 资产里的 sha256 摘要，两项都对才改成正式文件名；最终失败保留 `.part` 供下次续传。下载过程有进度对话框，可取消。
 
 自测（本地假 GitHub API + 假安装包，不联网）：
 
 ```bat
-py -3.12 tools\selftest_update.py        :: 77 项：版本比较 / 挑资产 / check 各分支 / 下载续传 / 断流重试 / OSS 镜像优先 / 校验 / 跳过 / 便携自替换（含子进程干净环境）/ 对话框 / 控制器分支
+py -3.12 tools\selftest_update.py        :: 76 项：版本比较 / 挑资产 / check 各分支 / 下载续传 / 断流重试 / 校验 / 跳过 / 便携自替换（含子进程干净环境）/ 对话框 / 控制器分支
 ```
 
 ## 运行（源码）
@@ -148,7 +148,7 @@ release.bat --skip-build --publish   :: 不重新打包，只发布 dist 里现�
 - 上传资产：`WildCode-DesktopOrganizer-Setup-<版本>.exe`、`WildCode-DesktopOrganizer-<版本>-portable.exe`、`SHA256SUMS-<版本>.txt`。**安装包文件名必须带 `Setup`、便携版必须带 `portable`**，客户端靠这两个词挑资产。
 - 同名同版本的 Release 已是最新时默认拒绝重发（旧客户端不会把它当新版本），只能升版本号；补传资产加 `--allow-same-tag`。
 - 发布后自动轮询 `releases/latest`，核对 tag 与每个资产的名称 / 大小 / digest 才报成功。
-- 国内 OSS 镜像：每次发版把安装包、便携版和 `SHA256SUMS-<版本>.txt` 按同名文件上传到 `wildcode-downloads` 桶的 `organizer/` 并设公共读；自动更新先走镜像，镜像不可用再回退 GitHub。官网下载按钮指向 OSS 镜像，`.github/workflows/check-site-release.yml` 同时接受 GitHub 或 OSS 链接。
+- 下载源：安装包、便携版和 `SHA256SUMS-<版本>.txt` 随 GitHub Release 发布；自动更新直接使用 Release 资产地址。官网下载按钮直接指向 GitHub Release，`.github/workflows/check-site-release.yml` 只接受 GitHub 下载链接。
 
 ### v1.2.4.2 发版记录
 
