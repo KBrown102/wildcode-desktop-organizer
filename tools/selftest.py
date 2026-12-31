@@ -583,6 +583,138 @@ def _tests():
     finally:
         overlay._cursor_on_desktop_layer = orig_layer_check
 
+    # ---------- 分组内多选：Ctrl / Shift / 框选 / 全选 / 批量移动 ----------
+    p_prog = overlay.panels["sys:program"]
+    iv = p_prog.icon_view
+    check("程序分区至少 3 项，可测试多选", len(p_prog.shown) >= 3, len(p_prog.shown))
+    iv.clear_selection()
+    k0, k1, k2 = [it.key for it in p_prog.shown[:3]]
+    it0, it1 = p_prog.shown[0], p_prog.shown[1]
+    QTest.mouseClick(iv, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+                     iv._cell_rect(0).center())
+    check("分组内单击选中一项", iv.selected_keys() == [k0], iv.selected_keys())
+    QTest.mouseClick(iv, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.ControlModifier,
+                     iv._cell_rect(1).center())
+    check("分组内 Ctrl+点击追加选中", set(iv.selected_keys()) == {k0, k1}, iv.selected_keys())
+    QTest.mouseClick(iv, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.ControlModifier,
+                     iv._cell_rect(0).center())
+    check("分组内 Ctrl+点击已选项取消该项", iv.selected_keys() == [k1], iv.selected_keys())
+    QTest.mouseClick(iv, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+                     iv._cell_rect(0).center())
+    QTest.mouseClick(iv, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.ShiftModifier,
+                     iv._cell_rect(2).center())
+    check("分组内 Shift+点击选中连续范围", set(iv.selected_keys()) == {k0, k1, k2},
+          iv.selected_keys())
+    QTest.mouseClick(iv, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+                     iv._cell_rect(1).center())
+    QTest.mouseClick(iv, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.ControlModifier,
+                     iv._cell_rect(2).center())
+    check("分组内 Ctrl+点击切换多项", set(iv.selected_keys()) == {k1, k2}, iv.selected_keys())
+    QTest.keyClick(iv, Qt.Key.Key_Escape)
+    check("分组内 Esc 清空选中", not iv.selected_keys(), iv.selected_keys())
+    QTest.mouseClick(iv, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+                     iv._cell_rect(0).center())
+    QTest.keyClick(iv, Qt.Key.Key_A, Qt.KeyboardModifier.ControlModifier)
+    check("分组内 Ctrl+A 全选当前分区",
+          set(iv.selected_keys()) == {it.key for it in p_prog.shown}, len(iv.selected_keys()))
+    iv.clear_selection()
+
+    # 框选：空白处按下拖出选择框，经过的图标进入选中集合
+    blank = QPoint(iv.width() - 4, iv.height() - 4)
+    band_target = iv._cell_rect(0).center()
+    start_g = iv.mapToGlobal(blank)
+    target_g = iv.mapToGlobal(band_target)
+    QApplication.sendEvent(iv, QMouseEvent(
+        QEvent.Type.MouseButtonPress, QPointF(blank), QPointF(start_g),
+        Qt.MouseButton.LeftButton, Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier))
+    QApplication.sendEvent(iv, QMouseEvent(
+        QEvent.Type.MouseMove, QPointF(band_target), QPointF(target_g),
+        Qt.MouseButton.NoButton, Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier))
+    band_visible = iv._band_rect is not None and len(iv.selected_keys()) >= 1
+    QApplication.sendEvent(iv, QMouseEvent(
+        QEvent.Type.MouseButtonRelease, QPointF(band_target), QPointF(target_g),
+        Qt.MouseButton.LeftButton, Qt.MouseButton.NoButton,
+        Qt.KeyboardModifier.NoModifier))
+    check("分组内空白拖拽框选可选多个图标",
+          band_visible and k0 in iv.selected_keys() and iv._band_rect is None,
+          (band_visible, iv.selected_keys()))
+    iv.clear_selection()
+
+    # 批量拖到另一个分区：选中的两个图标一起移动并写入映射表
+    QTest.mouseClick(iv, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+                     iv._cell_rect(0).center())
+    QTest.mouseClick(iv, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.ControlModifier,
+                     iv._cell_rect(1).center())
+    check("批量拖动前已选中两项", set(iv.selected_keys()) == {k0, k1}, iv.selected_keys())
+    orig_layer_check = overlay._cursor_on_desktop_layer
+    overlay._cursor_on_desktop_layer = lambda _p: True
+    try:
+        start_local = iv._cell_rect(0).center()
+        start_g = iv.mapToGlobal(start_local)
+        drop_local = p_other.rect().center()
+        drop_g = p_other.mapToGlobal(drop_local)
+        end_local = iv.mapFromGlobal(drop_g)
+        QApplication.sendEvent(iv, QMouseEvent(
+            QEvent.Type.MouseButtonPress, QPointF(start_local), QPointF(start_g),
+            Qt.MouseButton.LeftButton, Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier))
+        QApplication.sendEvent(iv, QMouseEvent(
+            QEvent.Type.MouseMove, QPointF(end_local), QPointF(drop_g),
+            Qt.MouseButton.NoButton, Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier))
+        drag_keys_ok = (overlay._drag_state is not None
+                        and set(overlay._drag_state.get("keys") or []) == {k0, k1})
+        QApplication.sendEvent(iv, QMouseEvent(
+            QEvent.Type.MouseButtonRelease, QPointF(end_local), QPointF(drop_g),
+            Qt.MouseButton.LeftButton, Qt.MouseButton.NoButton,
+            Qt.KeyboardModifier.NoModifier))
+        check("分组内多选后拖到目标分区：整组一起移动",
+              drag_keys_ok
+              and store.assignments.get(k0) == "sys:other"
+              and store.assignments.get(k1) == "sys:other"
+              and not any(it.key in (k0, k1) for it in p_prog.shown)
+              and overlay._drag_state is None,
+              (drag_keys_ok, store.assignments.get(k0), store.assignments.get(k1)))
+    finally:
+        overlay._cursor_on_desktop_layer = orig_layer_check
+
+    # 批量右键菜单语义：批量移出分组 / 批量放回桌面
+    overlay.reset_items([k0, k1])
+    check("分组内多选批量移出分组：两项一起回到原生桌面",
+          k0 not in store.assignments and k1 not in store.assignments
+          and not any(it.key in (k0, k1) for it in p_other.shown),
+          (store.assignments.get(k0), store.assignments.get(k1)))
+    overlay.assign_or_move_items([it0, it1], "sys:program")
+    overlay.send_items_to_desktop([k0, k1])
+    check("分组内多选批量放回桌面：两项映射都改为桌面不分组",
+          store.assignments.get(k0) == store_mod.DESKTOP_ZONE
+          and store.assignments.get(k1) == store_mod.DESKTOP_ZONE
+          and not any(it.key in (k0, k1) for it in p_prog.shown),
+          (store.assignments.get(k0), store.assignments.get(k1)))
+    overlay.assign_or_move_items([it0, it1], "sys:program")
+    check("多选批量测试后恢复原分区",
+          store.assignments.get(k0) == "sys:program"
+          and store.assignments.get(k1) == "sys:program"
+          and all(any(it.key == k for it in overlay.panels["sys:program"].shown)
+                  for k in (k0, k1)))
+
+    # ---------- 图标透明留白裁剪（系统图像列表把小图标画在 256 画布左上角） ----------
+    from PySide6.QtGui import QColor, QImage, QPainter
+    canvas = QImage(256, 256, QImage.Format.Format_ARGB32)
+    canvas.fill(QColor(0, 0, 0, 0))
+    p = QPainter(canvas)
+    p.fillRect(0, 0, 44, 44, QColor(200, 30, 30, 255))
+    p.end()
+    cropped = items_mod._crop_transparent_margins(canvas)
+    check("图标透明留白：256 画布左上角 44px 图标裁成 44×44",
+          cropped is not None and (cropped.width(), cropped.height()) == (44, 44),
+          None if cropped is None else (cropped.width(), cropped.height()))
+    blank = QImage(64, 64, QImage.Format.Format_ARGB32)
+    blank.fill(QColor(0, 0, 0, 0))
+    check("图标透明留白：全透明画布返回 None", items_mod._crop_transparent_margins(blank) is None)
+
     # ---------- 原生桌面停放纯计算（网格 / 匹配 / 分区停放区 / 面板外空位） ----------
     from organizer import nativepark
     fake_icons = [

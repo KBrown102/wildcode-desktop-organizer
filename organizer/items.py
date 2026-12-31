@@ -469,6 +469,42 @@ def _imagelist_get_icon(index, shil):
     return None
 
 
+def _crop_transparent_margins(img):
+    """裁掉图标四周的透明留白，返回紧贴可见像素的 QImage；全透明返回 None。
+
+    系统图像列表偶尔会把小图标画在 256×256 画布的左上角，其余全透明
+    （如「起凡游戏平台」「抖音聊天」）。直接按画布缩放会变成左上角一小块，
+    先裁到透明边界，再交给界面按 44px 居中缩放。
+    """
+    if img is None or img.isNull():
+        return None
+    if img.format() != QImage.Format.Format_ARGB32:
+        img = img.convertToFormat(QImage.Format.Format_ARGB32)
+    w, h = img.width(), img.height()
+    bpl = img.bytesPerLine()
+    data = bytes(img.constBits())
+    left, top, right, bottom = w, h, -1, -1
+    for y in range(h):
+        row = data[y * bpl:y * bpl + w * 4]
+        alpha = row[3::4]
+        if not any(alpha):
+            continue
+        first = next(i for i, a in enumerate(alpha) if a)
+        last = len(alpha) - 1 - next(i for i, a in enumerate(reversed(alpha)) if a)
+        if first < left:
+            left = first
+        if last > right:
+            right = last
+        if top == h:
+            top = y
+        bottom = y
+    if right < left or bottom < top:
+        return None
+    if left == 0 and top == 0 and right == w - 1 and bottom == h - 1:
+        return img
+    return img.copy(left, top, right - left + 1, bottom - top + 1)
+
+
 def _hicon_to_qimage(hicon):
     ii = ICONINFO()
     if not user32.GetIconInfo(ctypes.c_void_p(hicon), ctypes.byref(ii)):
@@ -502,18 +538,8 @@ def _hicon_to_qimage(hicon):
             user32.ReleaseDC(None, hdc)
         if img.isNull():
             return None
-        # 纯 Bitmap 图标没有 alpha：抽样检查，全透明就放弃，交给后备方案
-        has_alpha = False
-        for sy in range(0, max(1, h), max(1, h // 8)):
-            for sx in range(0, max(1, w), max(1, w // 8)):
-                if img.pixelColor(sx, sy).alpha():
-                    has_alpha = True
-                    break
-            if has_alpha:
-                break
-        if not has_alpha:
-            return None
-        return img
+        # 纯 Bitmap 图标没有 alpha：按透明边界判断，全透明放弃，交给后备方案或下一级尺寸
+        return _crop_transparent_margins(img)
     finally:
         if ii.hbmColor:
             gdi32.DeleteObject(ii.hbmColor)

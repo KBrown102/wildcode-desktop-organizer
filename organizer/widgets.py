@@ -124,28 +124,87 @@ class IconView(QWidget):
         self.panel = panel
         self.items = []
         self._hover = -1
-        self._selected = None
+        self._selected_keys = set()
+        self._anchor_key = None
         self._scroll = 0
         self._press_index = -1
         self._press_pos = None
         self._press_button = None
+        self._press_key = None
+        self._press_had_multi = False
         self._drag_started = False
+        self._band_start = None
+        self._band_rect = None
+        self._band_ctrl = False
+        self._band_base = set()
         self.setMouseTracking(True)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
 
     # ---- 数据 ----
+    @property
+    def _selected(self):
+        """兼容旧代码：仅单选时返回选中项的 key，多选或未选返回 None。"""
+        if len(self._selected_keys) == 1:
+            return next(iter(self._selected_keys))
+        return None
+
+    @_selected.setter
+    def _selected(self, value):
+        self._selected_keys = {value} if value else set()
+        self._anchor_key = value if value else None
+        self._band_rect = None
+        self._band_start = None
+
     def set_items(self, items):
         self.items = list(items)
-        if self._selected and not any(it.key == self._selected for it in self.items):
-            self._selected = None
+        valid = {it.key for it in self.items}
+        self._selected_keys &= valid
+        if self._anchor_key not in valid:
+            self._anchor_key = None
+        if self._press_key not in valid:
+            self._press_key = None
         self._clamp_scroll()
         self.update()
 
     def selected_item(self):
         for it in self.items:
-            if it.key == self._selected:
+            if it.key in self._selected_keys:
                 return it
         return None
+
+    def selected_items(self):
+        return [it for it in self.items if it.key in self._selected_keys]
+
+    def selected_keys(self):
+        return [it.key for it in self.items if it.key in self._selected_keys]
+
+    def clear_selection(self, update=True):
+        self._selected_keys.clear()
+        self._anchor_key = None
+        self._band_start = None
+        self._band_rect = None
+        self._press_had_multi = False
+        if update:
+            self.update()
+
+    def select_all(self):
+        self._focus_panel()
+        self._selected_keys = {it.key for it in self.items}
+        self._anchor_key = self.items[0].key if self.items else None
+        self._band_start = None
+        self._band_rect = None
+        self.update()
+
+    def _focus_panel(self):
+        """清掉其他分区的选中态，保证同一时间只有一个分区处于多选状态。"""
+        try:
+            self.setFocus(Qt.FocusReason.MouseFocusReason)
+            for panel in self.panel.overlay.panels.values():
+                if panel is not self.panel:
+                    panel.icon_view.clear_selection(update=True)
+        except Exception:  # noqa: BLE001
+            pass
 
     def _is_list(self):
         return self.panel.zone.get("view") == "list"
@@ -206,13 +265,27 @@ class IconView(QWidget):
             painter.setPen(qcolor(st["muted"], 170))
             hint = self.panel.empty_hint()
             painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, hint)
+            self._paint_band(painter, st)
             return
 
         if self._is_list():
             self._paint_list(painter, st)
         else:
             self._paint_grid(painter, st)
+        self._paint_band(painter, st)
         self._paint_scrollbar(painter, st)
+
+    def _paint_band(self, painter, st):
+        if self._band_rect is None:
+            return
+        rect = self._band_rect.normalized().intersected(self.rect())
+        if rect.width() < 2 and rect.height() < 2:
+            return
+        painter.fillRect(rect, qcolor(st["accent"], 42))
+        painter.setPen(QPen(qcolor(st["accent"], 190), 1))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawRect(rect.adjusted(0, 0, -1, -1))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
 
     def _paint_selection(self, painter, rect, st, active):
         if not active:
@@ -233,7 +306,7 @@ class IconView(QWidget):
             if cell.bottom() < 0 or cell.top() > view_h:
                 continue
             hovered = i == self._hover
-            selected = item.key == self._selected
+            selected = item.key in self._selected_keys
             self._paint_selection(painter, cell, st, hovered or selected)
 
             pix = self.panel.overlay.icons.icon(item)
@@ -268,16 +341,17 @@ class IconView(QWidget):
             row = self._cell_rect(i)
             if row.bottom() < 0 or row.top() > view_h:
                 continue
-            active = (i == self._hover) or (item.key == self._selected)
+            selected = item.key in self._selected_keys
+            active = (i == self._hover) or selected
             if active:
                 path = QPainterPath()
                 path.addRoundedRect(QRectF(row).adjusted(2, 2, -2, -2), 8, 8)
-                painter.fillPath(path, qcolor(st["accent"], 40 if item.key != self._selected else 70))
+                painter.fillPath(path, qcolor(st["accent"], 40 if not selected else 70))
             pix = self.panel.overlay.icons.icon(item)
             icon_rect = QRect(row.left() + 10, row.center().y() - 12, 24, 24)
             painter.drawPixmap(icon_rect, pix)
             painter.setFont(name_font)
-            painter.setPen(qcolor(st["text"], 245))
+            painter.setPen(qcolor(st["title"] if selected else st["text"], 245))
             meta = ""
             if item.virtual:
                 meta = "系统"
@@ -325,17 +399,84 @@ class IconView(QWidget):
 
     def mousePressEvent(self, event):
         index = self._index_at(event.position().toPoint())
-        self._press_index = index
-        self._press_pos = event.globalPosition().toPoint()
+        pos = event.position().toPoint()
+        global_pos = event.globalPosition().toPoint()
         self._press_button = event.button()
         self._drag_started = False
-        if event.button() == Qt.MouseButton.LeftButton:
-            self._selected = self.items[index].key if index >= 0 else None
-            self.update()
+        if event.button() != Qt.MouseButton.LeftButton:
+            event.accept()
+            return
+
+        self._focus_panel()
+        self._press_pos = global_pos
+        mods = event.modifiers()
+        ctrl = bool(mods & Qt.KeyboardModifier.ControlModifier)
+        shift = bool(mods & Qt.KeyboardModifier.ShiftModifier)
+        self._press_had_multi = False
+        self._band_start = None
+        self._band_rect = None
+
+        if index >= 0:
+            key = self.items[index].key
+            self._press_index = index
+            self._press_key = key
+            keys_in_order = [it.key for it in self.items]
+            if shift and self._anchor_key in keys_in_order:
+                anchor_index = keys_in_order.index(self._anchor_key)
+                lo, hi = sorted((anchor_index, index))
+                range_keys = set(keys_in_order[lo:hi + 1])
+                self._selected_keys = (self._selected_keys | range_keys) if ctrl else range_keys
+            elif ctrl:
+                if key in self._selected_keys:
+                    self._selected_keys.discard(key)
+                    # 刚取消选中的项目不再作为拖拽起点，避免拖动已取消的项
+                    self._press_index = -1
+                else:
+                    self._selected_keys.add(key)
+                self._anchor_key = key
+            else:
+                if key not in self._selected_keys:
+                    self._selected_keys = {key}
+                    self._anchor_key = key
+                else:
+                    # 在已选中的项目上按下时保留整组选中，松手未拖动再收成单项
+                    self._press_had_multi = len(self._selected_keys) > 1
+                    self._anchor_key = key
+        else:
+            # 空白处按下开始框选；Ctrl 用于追加框选
+            self._press_index = -1
+            self._press_key = None
+            self._band_start = pos
+            self._band_ctrl = ctrl
+            self._band_base = set(self._selected_keys) if ctrl else set()
+            if not ctrl:
+                self._selected_keys.clear()
+                self._anchor_key = None
+        self.update()
         event.accept()
 
     def mouseMoveEvent(self, event):
         global_pos = event.globalPosition().toPoint()
+        if self._band_start is not None:
+            if event.buttons() & Qt.MouseButton.LeftButton:
+                pos = event.position().toPoint()
+                diff = pos - self._band_start
+                if diff.manhattanLength() >= 4:
+                    band = QRect(self._band_start, pos).normalized()
+                    self._band_rect = band
+                    picked = {
+                        self.items[i].key for i in range(len(self.items))
+                        if self._cell_rect(i).adjusted(2, 2, -2, -2).intersects(band)
+                    }
+                    self._selected_keys = (
+                        (self._band_base | picked) if self._band_ctrl else picked
+                    )
+                self.update()
+                event.accept()
+                return
+            self._band_start = None
+            self._band_rect = None
+
         if self._drag_started:
             self.panel.overlay.update_item_drag(global_pos)
             event.accept()
@@ -356,10 +497,32 @@ class IconView(QWidget):
         if self._drag_started:
             self._drag_started = False
             self.panel.overlay.finish_item_drag(event.globalPosition().toPoint())
+        elif self._band_start is not None:
+            self._band_start = None
+            self._band_rect = None
+            self._band_base = set()
+            self._band_ctrl = False
+        elif self._press_had_multi and self._press_key:
+            if any(it.key == self._press_key for it in self.items):
+                self._selected_keys = {self._press_key}
         self._press_button = None
         self._press_index = -1
         self._press_pos = None
+        self._press_key = None
+        self._press_had_multi = False
         self.update()
+
+    def keyPressEvent(self, event):
+        if (event.key() == Qt.Key.Key_A
+                and (event.modifiers() & Qt.KeyboardModifier.ControlModifier)):
+            self.select_all()
+            event.accept()
+            return
+        if event.key() == Qt.Key.Key_Escape:
+            self.clear_selection()
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
     def mouseDoubleClickEvent(self, event):
         index = self._index_at(event.position().toPoint())
@@ -376,9 +539,15 @@ class IconView(QWidget):
         # 注意：QContextMenuEvent 只有 pos()/globalPos()，没有 position()（之前写成 position() 右键会抛异常、菜单弹不出来）
         index = self._index_at(event.pos())
         if index >= 0:
-            self._selected = self.items[index].key
+            item = self.items[index]
+            self._focus_panel()
+            self._band_start = None
+            self._band_rect = None
+            if item.key not in self._selected_keys:
+                self._selected_keys = {item.key}
+                self._anchor_key = item.key
             self.update()
-            self.panel.show_item_menu(self.items[index], event.globalPos())
+            self.panel.show_item_menu(item, event.globalPos())
         else:
             self.panel.show_header_menu(event.globalPos())
         event.accept()
@@ -391,10 +560,13 @@ class IconView(QWidget):
         item = self.items[index]
         if global_pos is None:
             global_pos = QCursor.pos()
+        keys = self.selected_keys() if item.key in self._selected_keys else [item.key]
+        if item.key not in keys:
+            keys.insert(0, item.key)
         # 分区与桌面自由区都在同一个全屏 overlay 里，直接用鼠标抓取做内部拖拽，
         # 不走 Windows OLE 的 QDrag，避免透明桌面层收不到拖放事件、指针出现禁止符号。
         self.panel.overlay.begin_item_drag(
-            item, global_pos, source_zone=self.panel.zone["id"], source="panel")
+            item, global_pos, source_zone=self.panel.zone["id"], source="panel", keys=keys)
 
 
 # ===========================================================================
@@ -1076,8 +1248,12 @@ class ZonePanel(QWidget):
 
     # ---- 菜单 ----
     def show_item_menu(self, item, global_pos):
-        """右键图标：弹系统原版菜单（Shell IContextMenu），末尾追加本工具自己的几项。"""
+        """右键图标：单选弹系统原版菜单；多选时弹批量菜单。"""
         overlay = self.overlay
+        selected = self.icon_view.selected_items()
+        if len(selected) > 1 and any(it.key == item.key for it in selected):
+            self._show_multi_item_menu(selected, global_pos)
+            return
         store = overlay.store
         folder_item = getattr(item, "source", "desktop") == "folder"
         if item.virtual:
@@ -1109,6 +1285,48 @@ class ZonePanel(QWidget):
             QTimer.singleShot(450, overlay.rescan_now)
         elif action == "fallback":
             self._show_simple_item_menu(item, global_pos)
+
+    def _show_multi_item_menu(self, items, global_pos):
+        """多选图标的右键菜单：批量移到分区 / 移出分组 / 刷新。"""
+        overlay = self.overlay
+        menu = styled_menu(self)
+        header = QAction("已选 %d 项" % len(items), menu)
+        header.setEnabled(False)
+        menu.addAction(header)
+        menu.addSeparator()
+
+        has_virtual = any(it.virtual for it in items)
+        move_menu = menu.addMenu("移到分区")
+        move_menu.setStyleSheet(MENU_QSS)
+        moved_zones = [{"id": store_mod.DESKTOP_ZONE, "name": store_mod.DESKTOP_ZONE_LABEL}]
+        moved_zones.extend(overlay.store.zones)
+        for z in moved_zones:
+            if has_virtual and storage.is_folder_zone(z):
+                continue
+            act = QAction(z["name"], move_menu)
+            act.triggered.connect(
+                lambda _checked=False, zid=z["id"], its=list(items):
+                    overlay.assign_or_move_items(its, zid))
+            move_menu.addAction(act)
+
+        resettable = [
+            it for it in items
+            if getattr(it, "source", "desktop") != "folder"
+            and it.key in overlay.store.assignments
+        ]
+        if resettable:
+            act_reset = QAction("移出分组（放回原生桌面）", menu)
+            act_reset.triggered.connect(
+                lambda _checked=False, keys=[it.key for it in resettable]:
+                    overlay.reset_items(keys))
+            menu.addAction(act_reset)
+
+        menu.addSeparator()
+        act_refresh = QAction("刷新图标", menu)
+        act_refresh.triggered.connect(
+            lambda _checked=False, keys=[it.key for it in items]: overlay.refresh_icons(keys))
+        menu.addAction(act_refresh)
+        menu.exec(global_pos)
 
     def _show_simple_item_menu(self, item, global_pos):
         """旧版简化菜单：只在原生 Shell 菜单起不来时兜底。"""
@@ -1155,6 +1373,12 @@ class ZonePanel(QWidget):
     def show_header_menu(self, global_pos):
         overlay = self.overlay
         menu = styled_menu(self)
+
+        act_select_all = QAction("全选此分区图标", menu)
+        act_select_all.setEnabled(bool(self.shown) and not self.collapsed())
+        act_select_all.triggered.connect(lambda: self.icon_view.select_all())
+        menu.addAction(act_select_all)
+        menu.addSeparator()
 
         if storage.is_folder_zone(self.zone):
             act_open_dir = QAction("打开文件夹位置", menu)
@@ -1494,6 +1718,7 @@ class OverlayWindow(QWidget):
         self._desk_band_ctrl = False
         self._drag_state = None
         self._in_interaction = False
+        self._zorder_guard = None
 
     # ---- 常用旁路 ----
     @property
@@ -1509,9 +1734,20 @@ class OverlayWindow(QWidget):
         super().showEvent(event)
         try:
             win32desk.pin_desktop_window(int(self.winId()))
+            if not os.environ.get("WC_ORGANIZER_DISABLE_NATIVE") and self._zorder_guard is None:
+                self._zorder_guard = win32desk.DesktopZorderGuard(int(self.winId()))
         except Exception:  # noqa: BLE001
             pass
         QTimer.singleShot(0, self.update_input_region)
+
+    def close_zorder_guard(self):
+        guard = self._zorder_guard
+        self._zorder_guard = None
+        if guard is not None:
+            try:
+                guard.close()
+            except Exception:  # noqa: BLE001
+                pass
 
     # ---- 原生桌面模式：窗口只占各分区面板矩形，其余桌面完全交给 Windows ----
     def update_input_region(self):
@@ -1549,6 +1785,7 @@ class OverlayWindow(QWidget):
     def closeEvent(self, event):
         # 桌面层窗口被关掉（任务管理器结束任务、外部 WM_CLOSE）时按「退出桌面整理」处理：
         # 恢复系统桌面图标、落盘配置，不留一个没有界面的托盘进程。
+        self.close_zorder_guard()
         event.accept()
         QTimer.singleShot(0, self.app.quit)
 
@@ -1906,8 +2143,7 @@ class OverlayWindow(QWidget):
     def mousePressEvent(self, event):
         # 点空白处：取消各分区的选中
         for panel in self.panels.values():
-            panel.icon_view._selected = None
-            panel.icon_view.update()
+            panel.icon_view.clear_selection(update=True)
         pos = event.position().toPoint()
         item = self._desktop_item_at(pos)
         ctrl = bool(event.modifiers() & Qt.KeyboardModifier.ControlModifier)
@@ -2163,23 +2399,21 @@ class OverlayWindow(QWidget):
                 return
             if state.get("source") == "panel" and panel.zone.get("id") == state.get("source_zone"):
                 return
-            for k in keys:
-                try:
-                    self.app.handle_item_drop(k, panel.zone["id"])
-                except Exception:  # noqa: BLE001
-                    log.exception("internal drag drop to zone failed")
+            try:
+                self.app.handle_items_drop(keys, panel.zone["id"])
+            except Exception:  # noqa: BLE001
+                log.exception("internal drag drop to zone failed")
             return
         # 落在面板外的原生桌面上：把分区里的图标移出分组，系统列表坐标放到落点附近
         if state.get("source") == "desktop":
             # 原生桌面图标由 Explorer 自己拖，不经过这里
             self.update()
             return
-        for k in keys:
-            try:
-                self.app.send_item_to_desktop(
-                    k, native_screen=(global_pos.x(), global_pos.y()))
-            except Exception:  # noqa: BLE001
-                log.exception("internal drag drop to desktop failed")
+        try:
+            self.app.send_items_to_desktop(
+                keys, native_screen=(global_pos.x(), global_pos.y()))
+        except Exception:  # noqa: BLE001
+            log.exception("internal drag drop to desktop failed")
         self.update()
 
     # ---- 桌面空白处接受拖放（分区图标拖回桌面）----
@@ -2292,6 +2526,9 @@ class OverlayWindow(QWidget):
     def assign_or_move_item(self, item, zid):
         self.app.handle_zone_action(item, zid)
 
+    def assign_or_move_items(self, items, zid):
+        self.app.handle_items_drop([it.key for it in items], zid)
+
     def open_zone_folder(self, zid):
         self.app.open_zone_folder(zid)
 
@@ -2304,8 +2541,17 @@ class OverlayWindow(QWidget):
     def reset_item(self, key):
         self.app.reset_item(key)
 
+    def reset_items(self, keys):
+        self.app.reset_items(keys)
+
+    def send_items_to_desktop(self, keys, native_screen=None):
+        self.app.send_items_to_desktop(keys, native_screen=native_screen)
+
     def refresh_icon(self, key):
         self.app.refresh_icon(key)
+
+    def refresh_icons(self, keys):
+        self.app.refresh_icons(keys)
 
     def set_zone_sort(self, zid, sort_key=None, desc=None):
         self.app.set_zone_sort(zid, sort_key, desc)

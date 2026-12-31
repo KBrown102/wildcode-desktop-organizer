@@ -828,6 +828,11 @@ class OrganizerApp(QObject):
             except Exception:  # noqa: BLE001
                 pass
             self._paste_hook = None
+        if self.overlay is not None:
+            try:
+                self.overlay.close_zorder_guard()
+            except Exception:  # noqa: BLE001
+                pass
         self._restore_native_desktop()
         self.store.save()
         if self.tray is not None:
@@ -1030,6 +1035,23 @@ class OrganizerApp(QObject):
         self.overlay.refresh_panels()
         self._native_sync_soon()
 
+    def reset_items(self, keys):
+        """批量移出分组（放回原生桌面），只清映射表，不逐个刷新。"""
+        changed = 0
+        for key in keys:
+            item = self._find_item(key)
+            if item is None or getattr(item, "source", "desktop") == "folder":
+                continue
+            self.store.reset_assign(key)
+            if hasattr(self, "_native_relocated"):
+                self._native_relocated.pop(key, None)
+            changed += 1
+        if changed:
+            self.store.save()
+            self.overlay.refresh_panels()
+            self._native_sync_soon()
+        return changed
+
     def send_item_to_desktop(self, key, drop_pos=None, native_screen=None):
         """把图标放回系统原生桌面（不归任何分区），支持从分区拖出或右键选择。"""
         item = self._find_item(key)
@@ -1070,6 +1092,62 @@ class OrganizerApp(QObject):
         self._native_sig = None
         self._native_sync_soon()
         self.notify("已把「%s」放回桌面" % item.name)
+
+    def send_items_to_desktop(self, keys, native_screen=None):
+        """批量把图标放回原生桌面；多选拖回时按桌面网格错开落点，避免叠在一起。"""
+        keys = [str(k) for k in keys if k]
+        if not keys:
+            return
+        if len(keys) == 1:
+            self.send_item_to_desktop(keys[0], native_screen=native_screen)
+            return
+        normal = []
+        folder_keys = []
+        for key in keys:
+            item = self._find_item(key)
+            if item is None:
+                continue
+            if getattr(item, "source", "desktop") == "folder":
+                folder_keys.append(key)
+            else:
+                normal.append((key, item))
+        for key in folder_keys:
+            try:
+                self.send_item_to_desktop(key, native_screen=native_screen)
+            except Exception:  # noqa: BLE001
+                log.exception("send folder item to desktop failed")
+        if not normal:
+            return
+        for key, _item in normal:
+            self.store.assign_desktop(key)
+            if hasattr(self, "_native_relocated"):
+                self._native_relocated.pop(key, None)
+        self.store.save()
+        if native_screen is not None and self._native_enabled:
+            try:
+                sx0, sy0 = int(native_screen[0]), int(native_screen[1])
+            except (TypeError, ValueError):
+                sx0, sy0 = 0, 0
+            step_x, step_y, cols = 76, 100, 4
+            try:
+                max_x = max(0, int(self.overlay.width()) - cols * step_x - 60)
+                max_y = max(0, int(self.overlay.height()) - step_y - 60)
+                base_x = max(0, min(sx0, max_x))
+                base_y = max(0, min(sy0, max_y))
+            except Exception:  # noqa: BLE001
+                base_x, base_y = max(0, sx0), max(0, sy0)
+            for index, (key, _item) in enumerate(normal):
+                col = index % cols
+                row = index // cols
+                try:
+                    self._place_native_item_at_screen(
+                        key, base_x + col * step_x, base_y + row * step_y)
+                except Exception:  # noqa: BLE001
+                    log.exception("place native item at drop point failed")
+        self.overlay.refresh_panels()
+        self._native_sig = None
+        self._native_sync_soon()
+        self.notify("已把 %d 个图标放回桌面" % len(normal))
 
     def _clipboard_local_paths(self):
         """剪贴板里从资源管理器复制的本地文件 / 快捷方式路径。"""
@@ -1212,6 +1290,14 @@ class OrganizerApp(QObject):
             for panel in self.overlay.panels.values():
                 panel.icon_view.update()
 
+    def refresh_icons(self, keys):
+        for key in keys:
+            self.icons.invalidate(key)
+        if self.overlay is not None:
+            self.overlay.refresh_panels()
+            for panel in self.overlay.panels.values():
+                panel.icon_view.update()
+
     # ------------------------------------------------------------------ 搬进 / 搬出文件夹分区
     def _folder_zone_of_path(self, path):
         try:
@@ -1236,6 +1322,45 @@ class OrganizerApp(QObject):
             self.send_item_to_desktop(key, drop_pos)
             return
         self.handle_zone_action(item, zid)
+
+    def handle_items_drop(self, keys, zid):
+        """批量拖入 / 右键移到分区：普通分区一次写映射，映射/收纳分区逐个真实搬移。"""
+        keys = [str(k) for k in keys if k]
+        if not keys:
+            return
+        if len(keys) == 1:
+            self.handle_item_drop(keys[0], zid)
+            return
+        if zid == store_mod.DESKTOP_ZONE:
+            self.send_items_to_desktop(keys)
+            return
+        zone = self.store.zone(zid)
+        if zone is None:
+            return
+        if zone.get("locked"):
+            self.notify("分区「%s」已锁定，先解锁再放" % zone["name"])
+            return
+        if storage.is_folder_zone(zone):
+            for key in keys:
+                item = self._find_item(key)
+                if item is not None:
+                    self.handle_zone_action(item, zid)
+            return
+        count = 0
+        for key in keys:
+            item = self._find_item(key)
+            if item is None:
+                continue
+            if getattr(item, "source", "desktop") == "folder":
+                self.handle_zone_action(item, zid)
+                count += 1
+            elif self.store.assign(key, zid, item.kind):
+                count += 1
+        if count:
+            self.store.save()
+            self.overlay.refresh_panels()
+            self._native_sync_soon()
+            self.notify("已把 %d 个桌面项放进「%s」" % (count, zone["name"]))
 
     def handle_zone_action(self, item, zid):
         """右键「移到分区」/ 拖进分区：目标分区决定是虚拟归类还是真实搬家。"""

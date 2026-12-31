@@ -142,13 +142,32 @@ user32.SetWindowPos.restype = wt.BOOL
 GW_HWNDPREV = 3
 
 
+WS_EX_TOPMOST = 0x00000008
+EVENT_SYSTEM_FOREGROUND = 0x0003
+EVENT_OBJECT_REORDER = 0x8004
+WINEVENT_OUTOFCONTEXT = 0x0000
+WINEVENT_SKIPOWNPROCESS = 0x0002
+_WinEventProc = ctypes.WINFUNCTYPE(None, wt.HANDLE, wt.DWORD, wt.HWND, wt.LONG, wt.LONG, wt.DWORD, wt.DWORD)
+user32.SetWinEventHook.argtypes = [wt.DWORD, wt.DWORD, wt.HMODULE, _WinEventProc, wt.DWORD, wt.DWORD, wt.DWORD]
+user32.SetWinEventHook.restype = wt.HANDLE
+user32.UnhookWinEvent.argtypes = [wt.HANDLE]
+user32.UnhookWinEvent.restype = wt.BOOL
+user32.GetDesktopWindow.argtypes = []
+user32.GetDesktopWindow.restype = wt.HWND
+user32.IsWindow.argtypes = [wt.HWND]
+user32.IsWindow.restype = wt.BOOL
+user32.IsWindowVisible.argtypes = [wt.HWND]
+user32.IsWindowVisible.restype = wt.BOOL
+
+
 def desktop_zorder_target(hwnd):
     """WM_WINDOWPOSCHANGING 里该把窗口插到谁后面。
 
     返回:
         None   找不到桌面宿主，不干预
         "keep" 已经在桌面宿主正上方，保持原位（调用方加 SWP_NOZORDER）
-        int    插到这个窗口后面（Z 序上紧挨在桌面宿主上方）
+        int    插到这个窗口后面（Z 序上紧挨在桌面宿主上方）；0 表示 HWND_TOP
+               （桌面宿主被抬到普通窗口最顶时，放到非置顶层最顶就是它正上方）
     """
     host = find_desktop_host()
     if not host:
@@ -157,21 +176,81 @@ def desktop_zorder_target(hwnd):
     if prev == hwnd:
         return "keep"
     if not prev:
-        return "keep"
+        return 0
+    try:
+        ex = GetWindowLongPtrW(ctypes.c_void_p(int(prev)), GWL_EXSTYLE)
+    except OSError:
+        ex = 0
+    # 不能插在置顶窗口（任务栏等）后面，否则自己也会被带上置顶层。
+    if ex & WS_EX_TOPMOST:
+        return 0
     return int(prev)
 
 
 def ensure_above_desktop(hwnd):
-    """窗口第一次显示 / Explorer 重启后，把它摆回桌面宿主正上方。"""
+    """窗口第一次显示 / Explorer 重启 / 显示桌面后，把它摆回桌面宿主正上方。"""
     target = desktop_zorder_target(hwnd)
     if target is None or target == "keep":
         return True
     try:
-        user32.SetWindowPos(ctypes.c_void_p(hwnd), ctypes.c_void_p(target), 0, 0, 0, 0,
+        user32.SetWindowPos(ctypes.c_void_p(hwnd), ctypes.c_void_p(int(target)), 0, 0, 0, 0,
                             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
         return True
     except OSError:
         return False
+
+
+class DesktopZorderGuard:
+    """监听前台/顶层 Z 序变化，立刻把桌面层窗口摆回桌面宿主正上方。
+
+    点任务栏「显示桌面」/ Win+D 时系统会把 WorkerW（桌面宿主）抬到普通窗口最顶，
+    桌面层窗口如果不跟着动就会被壁纸盖住，过一会儿巡检才拉回来，表现就是分组闪一下。
+    这里只处理两类低频事件：前台窗口变化、桌面根窗口的 Z 序重排。
+    """
+
+    def __init__(self, hwnd):
+        self.hwnd = int(hwnd)
+        self._hooks = []
+        self._busy = False
+        self._desktop = int(user32.GetDesktopWindow() or 0)
+        self._proc = _WinEventProc(self._on_event)
+        flags = WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS
+        for lo, hi in ((EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
+                       (EVENT_OBJECT_REORDER, EVENT_OBJECT_REORDER)):
+            try:
+                hook = user32.SetWinEventHook(lo, hi, None, self._proc, 0, 0, flags)
+            except OSError:
+                hook = None
+            if hook:
+                self._hooks.append(hook)
+
+    def _on_event(self, _hook, event, event_hwnd, _id_object, _id_child, _thread, _time):
+        if self._busy:
+            return
+        try:
+            if event == EVENT_OBJECT_REORDER:
+                if self._desktop and int(event_hwnd or 0) != self._desktop:
+                    return
+            elif event != EVENT_SYSTEM_FOREGROUND:
+                return
+            h = self.hwnd
+            if not h or not user32.IsWindow(h) or not user32.IsWindowVisible(h):
+                return
+            self._busy = True
+            try:
+                ensure_above_desktop(h)
+            finally:
+                self._busy = False
+        except Exception:  # noqa: BLE001
+            self._busy = False
+
+    def close(self):
+        for hook in self._hooks:
+            try:
+                user32.UnhookWinEvent(hook)
+            except Exception:  # noqa: BLE001
+                pass
+        self._hooks = []
 
 
 def pin_desktop_window(hwnd):
